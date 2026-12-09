@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mana · 3D Field — 总览</title>
+<style>
+  :root {
+    --bg: #07080d;
+    --panel: rgba(16, 20, 32, .72);
+    --line: rgba(127, 178, 255, .16);
+    --text: #dfe7f6;
+    --dim: #8b9ab5;
+    --accent: #7fb2ff;
+    --warm: #ffb45a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 40px 28px 64px;
+    background:
+      radial-gradient(900px 600px at 20% -10%, rgba(60,110,220,.13), transparent 70%),
+      radial-gradient(700px 500px at 90% 10%, rgba(255,150,60,.07), transparent 70%),
+      var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                 "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  header { max-width: 1240px; margin: 0 auto 34px; }
+  h1 {
+    margin: 0 0 8px; font-size: 20px; font-weight: 600;
+    letter-spacing: .16em; text-transform: uppercase;
+  }
+  .sub { font-size: 13px; color: var(--dim); line-height: 1.8; max-width: 780px; }
+  .sub b { color: var(--accent); font-weight: 500; }
+  .sub .w { color: var(--warm); }
+  .sub code {
+    font-family: ui-monospace, Consolas, monospace; font-size: 12px;
+    color: #a9c4ee;
+  }
+
+  h2 {
+    max-width: 1240px; margin: 40px auto 16px;
+    font-size: 12px; font-weight: 500; letter-spacing: .14em;
+    text-transform: uppercase; color: var(--dim);
+    display: flex; align-items: center; gap: 12px;
+  }
+  h2::after {
+    content: ""; flex: 1; height: 1px;
+    background: linear-gradient(90deg, var(--line), transparent);
+  }
+
+  .grid {
+    max-width: 1240px; margin: 0 auto;
+    display: grid; gap: 16px;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  }
+  figure {
+    margin: 0; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; overflow: hidden;
+    transition: border-color .18s, transform .18s;
+  }
+  figure:hover { border-color: rgba(127,178,255,.40); transform: translateY(-2px); }
+  figure img { display: block; width: 100%; height: auto; }
+  figcaption {
+    padding: 10px 12px 12px; font-size: 11.5px; line-height: 1.7;
+    color: var(--dim); border-top: 1px solid var(--line);
+  }
+  figcaption b { color: var(--text); font-weight: 500; font-size: 12.5px; }
+  figcaption .m { color: var(--accent); font-family: ui-monospace, Consolas, monospace; }
+  figcaption .w { color: var(--warm); }
+
+  .note {
+    max-width: 1240px; margin: 44px auto 0; padding: 18px 20px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    font-size: 12px; line-height: 2; color: var(--dim);
+  }
+  .note b { color: var(--text); font-weight: 500; }
+  .note code {
+    font-family: ui-monospace, Consolas, monospace; font-size: 11.5px;
+    color: var(--accent); background: rgba(127,178,255,.10);
+    padding: 1px 5px; border-radius: 4px;
+  }
+  .note .row { display: flex; gap: 10px; padding: 3px 0; }
+  .note .k { flex: 0 0 116px; color: var(--text); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Mana · 3D Field</h1>
+  <p class="sub">
+    把 <b>theory §23</b> 的场升到三维：<code>u → 球半径 r</code>、<code>θ → 方位角</code>，
+    新增极角 <code>φ</code>，角向谱用柱谐近似。<br>
+    这里<b>只有一条路径</b>：<span class="w">墨迹 → 测量 → 场</span>。
+    下面每一个预设，本身就是<span class="w">预置的一笔墨迹</span> ——
+    没有「参数包」，形态参数一个都不许手写。
+  </p>
+</header>
+
+<h2>六个预设 = 六笔墨迹</h2>
+<div class="grid">
+  <figure>
+    <img src="final_环.png" alt="环">
+    <figcaption>
+      <b>环</b> · 画一个圆<br>
+      <span class="m">m=0 · 闭合 · 空心 · 曲率 1.39</span><br>
+      闭合 ⇒ 压扁成平面装置；无瓣 + 空心 ⇒ 沿柱半径挖洞。出来就是一个环。
+    </figcaption>
+  </figure>
+  <figure>
+    <img src="final_盘.png" alt="盘">
+    <figcaption>
+      <b>盘</b> · 画一个实心盘<br>
+      <span class="m">Fill=1.00 · 中心覆盖满 · m=0</span><br>
+      Fill 是几何判据：中心 24 扇区被覆盖 ⇒ 壳内部填实。
+    </figcaption>
+  </figure>
+  <figure>
+    <img src="final_三瓣.png" alt="三瓣">
+    <figcaption>
+      <b>三瓣</b> · 画一个三瓣星<br>
+      <span class="m">谱 3:0.37 · 6:0.09 · 集中 0.94</span><br>
+      整条谱都进 shader：主阶 m=3，6 阶是尖角的自然二次谐波。
+      场有多尖，取决于墨迹有多尖 —— 旧版那个 0.42 的谐波权重是手写的，量出来只有 0.09。
+    </figcaption>
+  </figure>
+  <figure>
+    <img src="final_涡.png" alt="涡">
+    <figcaption>
+      <b>涡</b> · 画一条螺旋<br>
+      <span class="m">无主导阶 → 连续谱 · 集中 0.45 · 连续 0.55 · β=+3.6</span><br>
+      r 随 θ 单调 ⇒ 柱谐展开是连续谱，8 阶幅度都很小、逐个衰减。
+      旧版一个 m 装不下这种谱，只好给它开特例定 m=2；现在整条谱进 shader，
+      场自己长成一团有旋向的环流 —— 不是画出来的两条臂。
+    </figcaption>
+  </figure>
+  <figure>
+    <img src="final_椭圆.png" alt="椭圆">
+    <figcaption>
+      <b>椭圆</b> · 画一个椭圆<br>
+      <span class="m">各向异性 1.68 · 主轴 0°</span><br>
+      墨迹的长宽比就是场的长宽比。<b>偶阶</b>（A₂、A₄、A₆…）按 aniso 连续扣掉（不设硬阈值）：
+      椭圆的柱谐展开本来就只有偶阶，线性压扁已经把它精确表达了，
+      再叠一次会长出假的「四瓣」—— 同一个几何量不走两条通道。
+    </figcaption>
+  </figure>
+  <figure>
+    <img src="final_法阵.png" alt="法阵">
+    <figcaption>
+      <b>法阵</b> · 画三圈同心 + 八条射线<br>
+      <span class="m">8 阶 0.26 · 集中 1.00 · 3 笔 → 3 壳</span><br>
+      不是「画一个八角星图案」，是「画出会产生 8 阶谱的墨迹」。
+    </figcaption>
+  </figure>
+</div>
+
+<h2>时间轴 · 同一笔墨迹的三段</h2>
+<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(250px,1fr))">
+  <figure>
+    <img src="life_0.png" alt="生长 0.15s">
+    <figcaption>
+      <b>生长</b> · 0.15s，生长 0.20<br>
+      <span class="m">grow = 1 − e^(−σ·age)</span><br>
+      壳半径真的在走，而且生长中壳更厚更软 —— 还没定型的东西是弥散的。
+    </figcaption>
+  </figure>
+  <figure>
+    <img src="life_1.png" alt="生长 0.6s">
+    <figcaption>
+      <b>生长</b> · 0.6s，生长 0.60<br>
+      <span class="m">σ = 1.2 + 4(1−Bond)</span><br>
+      法阵 Bond 0.92（闭合 + 8 瓣 + 11 笔），所以长得慢 —— 有键就憋住。
+    </figcaption>
+  </figure>
+  <figure>
+    <img src="life_2.png" alt="峰值 1.6s">
+    <figcaption>
+      <b>峰值</b> · 1.6s，生长 0.91<br>
+      <span class="m">Life = 1.2 + 2.4·Bond</span><br>
+      壳收薄到 0.052，定型。Bond 越大活得越久：法阵 3.4s，涡 1.9s。
+    </figcaption>
+  </figure>
+  <figure>
+    <img src="life_3.png" alt="消散 3.8s">
+    <figcaption>
+      <b>消散</b> · 3.8s，存活 0.48<br>
+      <span class="m">fade = 1 − (age−Life)/0.75</span><br>
+      不只是变暗：场向外膨胀 22% 再淡出。变暗像关灯，膨胀才像散开。
+    </figcaption>
+  </figure>
+</div>
+
+<div class="note">
+  <div class="row"><span class="k">测什么</span>
+    <span>笔数 → 壳数 · 质心 → 原点 · rMean → 半径 · rStd → 壳间距/颗粒 · 协方差 → 各向异性 + 主轴 ·
+    A<sub>m</sub>/P<sub>m</sub>（m=1…8）→ <b>整条角向谱</b>（8 阶全部进 shader）· 闭合 → 压扁 + 可挖洞 · 中心覆盖 → Fill ·
+    有符号转角 → 手性 + 自旋符号 · 曲率 → 自旋幅值 · 应力/结构/浓度/回路/笔数 → <b>热</b> ·
+    闭合/瓣/多笔 → <b>Bond</b> → 生长速率与寿命</span></div>
+  <div class="row"><span class="k">热怎么来的</span>
+    <span>热不再是预设里手写的材质值，而是「反应剧烈程度」的读数：
+    <b>应力</b>（单位弧长的转向率，笔在拧介质）× <b>结构</b>（瓣幅 —— 均匀涂抹不算反应）
+    + <b>浓度</b>（填充度，只认 &gt;0.45 的实心）+ <b>回路</b>（闭合才能自持），
+    再按<b>笔数</b>摊薄（一笔画成是爆发，一笔一笔描是仪式）。<br>
+    实测：盘 0.90（实心=满浓度）· 三瓣 0.87（尖角=高应力）· 环 0.40（平滑+回路）·
+    椭圆 0.41（拉扁不算应力）· 涡 0.22（谱是连续的就只剩应力，没有「结构」可算）· 法阵 0.17（11 笔摊薄）。<br>
+    注意「结构」项读的是<b>扣过底噪的谱</b>（场真正渲染的那条），不是原始 A<sub>m</sub> ——
+    否则会为一个场里根本没长出来的峰算一次反应。</span></div>
+  <div class="row"><span class="k">时间从哪来</span>
+    <span>场不再是「一个球」，是<b>一次事件</b>：生长 → 峰值 → 消散，循环呼吸。<br>
+    <b>Bond</b> 由三个可测量合成 —— 闭合（首尾相接的连续键）、瓣（每个尖角是一个节点）、
+    多笔（交叉处是键）。Bond 大就<b>憋住</b>：长得慢、活得久；Bond 小就<b>炸开</b>：瞬间长满、很快散。<br>
+    实测：法阵 0.92（σ 1.5/s，Life 3.4s）· 三瓣 0.74 · 环 0.55 · 椭圆 0.55 · 涡 0.15 · 盘 0.15（σ 4.6/s，Life 1.6s）。<br>
+    面板上的「循环」关掉就等于<b>停在峰值</b>——回到加时间轴之前的那个 demo，不是关掉动画。</span></div>
+  <div class="row"><span class="k">谱怎么过边界</span>
+    <span>§7.5：跨过法阵边界只能带走<b>谱</b>。旧版只带走 argmax A<sub>m</sub> —— 一个峰，
+    等于把谱降采样成一个数。连续谱（螺旋）装不进一个峰，于是代码里长出三条只服务螺旋的特例：
+    <code>isSpiral ? 2 : 0</code>、<code>isSpiral ? chir*5.0 : 0</code>、<code>isSpiral ? 0.82 : …</code>。<br>
+    现在 8 阶 <code>A<sub>m</sub></code> 与 <code>P<sub>m</sub></code> 全传进去，一次消掉三处手写：
+    <b>挑阶</b>没了、<b>二次谐波 0.42</b>没了（量出来是 0.09）、<b>归一化 0.62</b>没了
+    （换成 <code>1/(1+½ΣA²)</code>，由谱自己算）。三条特例的位置改由一条<b>可测量</b>顶上 ——
+    <b>谱的集中度</b>：<code>conc = max A² / Σ A²</code>。1 = 离散峰，低 = 连续谱。<br>
+    实测：法阵 1.00 · 椭圆 0.95 · 三瓣 0.94 · 涡 0.45 · 环 0.15（能量≈0，轴对称）。<br>
+    8 阶不必 8 次三角函数：<code>cos(mx)</code> 用切比雪夫递推，一次 cos/sin 换 8 阶。<br>
+    <b>底噪扣除（暗帧）</b>：离散采样 + 有限圈数泄漏，任何墨迹的谱都有非零底。
+    直接渲染它，圆环会长出 8 道波纹、螺旋会长出两个假瓣。底取各阶幅度的<b>中位数</b>
+    （假设最多一半的阶携带真结构）。扣完圆环的 A 全为 0 ⇒ 场是<b>精确</b>的轴对称 —— 这是可验证的金标。</span></div>
+  <div class="row"><span class="k">删掉了什么</span>
+    <span><b>极向阶 n</b> —— 平面墨迹没有极向信息，测不出来，整条链路（uniform / 滑杆 / 参数）一起删掉。
+    <b>壳宽 width</b> —— 墨迹采集里没有笔宽/压力，从 rStd 推是编的（它把「三圈半径差得大」误读成「壳很厚」），
+    改成常量 0.052，滑杆一并删除。
+    <b>形态滑杆全部移除</b> —— 手调形态等于内置图案库。
+    <b>grain / core / density 滑杆</b> —— 这三个量 rStd、中心覆盖、弧长都测得出，
+    留在面板上就是绕过测量的后门，改为只由墨迹写入。
+    <b>heat 滑杆与预设里的 heat 字段</b> —— 原来六个 heat 是六次艺术判断，现在换成上面那套测量；
+    「随机一笔」里的 <code>P.heat = Math.random()</code> 也删了，那是最后一条后门。
+    <b>lean（方向性偏心）</b> —— 2D 里由 Aim 驱动，3D 里 aim 测得出却没有对应的场轴，
+    写死的方向 (0.94, 0.22, 0.26) 是「编一个不对称」，整段删除。
+    <b>合成 shader 里的 uExposure / uTime</b> —— 声明了但 main() 一次都没用
+    （曝光已经在场景 pass 乘过，再乘就是双重曝光），连 uniform 调用一起清掉。</span></div>
+  <div class="row"><span class="k">面板剩什么</span>
+    <span>只剩两个旋钮：<b>曝光</b>、<b>辉光</b>。判据是一句话 ——
+    <b>这个量墨迹能测出来吗？</b> 测得出就交给墨迹，测不出才配滑杆。
+    现在连温度、生长速率、寿命都测出来了，面板上剩下的纯粹是镜头。<br>
+    另有一个「循环」开关：它不调任何数值，只决定这个场是<b>一次事件</b>还是<b>一个持续存在的东西</b>。</span></div>
+  <div class="row"><span class="k">怎么跑</span>
+    <span>双击 <code>index.html</code>，或 <code>python -m http.server</code> 后打开。
+    URL 可带 <code>?p=环|盘|三瓣|涡|椭圆|法阵</code>、<code>?still=1</code>、<code>?scale=0.7</code>、
+    <code>?age=0.3</code>（停在生长中的某一刻）；
+    只允许覆盖<b>真正测不出的</b>参数（exposure/bloom/steps），形态、温度、时间轴都会被忽略。</span></div>
+</div>
+
+</body>
+</html>

@@ -1,0 +1,2051 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Mana 3D — 体积场演示</title>
+<style>
+  :root {
+    --ink: #0b0d14;
+    --panel: rgba(18, 22, 34, 0.82);
+    --panel-line: rgba(120, 160, 255, 0.16);
+    --text: #dfe6f5;
+    --dim: #8d9ab5;
+    --accent: #7fb2ff;
+    --accent-warm: #ffb066;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    background: var(--ink); color: var(--text);
+    font: 13px/1.5 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  #gl { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: grab; }
+  #gl.dragging { cursor: grabbing; }
+
+  /* 左上角标题 */
+  #title {
+    position: fixed; left: 20px; top: 18px; pointer-events: none; z-index: 4;
+    text-shadow: 0 2px 12px rgba(0,0,0,.8);
+  }
+  #title h1 {
+    margin: 0; font-size: 15px; font-weight: 600; letter-spacing: .18em;
+    text-transform: uppercase; color: #eaf1ff;
+  }
+  #title p {
+    margin: 4px 0 0; font-size: 11.5px; color: var(--dim); letter-spacing: .04em;
+  }
+  #title .badge {
+    display: inline-block; margin-top: 8px; padding: 2px 7px; border-radius: 4px;
+    font-size: 10.5px; letter-spacing: .06em;
+    background: rgba(127,178,255,.12); border: 1px solid rgba(127,178,255,.25);
+    color: var(--accent);
+  }
+
+  /* 右侧面板 */
+  #panel {
+    position: fixed; right: 16px; top: 16px; width: 274px;
+    z-index: 6;
+    max-height: calc(100vh - 32px); overflow-y: auto; overscroll-behavior: contain;
+    background: var(--panel); border: 1px solid var(--panel-line);
+    border-radius: 12px; padding: 12px 14px 14px;
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    box-shadow: 0 18px 48px rgba(0,0,0,.55);
+    transition: transform .22s ease, opacity .22s ease;
+  }
+  #panel.hidden { transform: translateX(calc(100% + 24px)); opacity: 0; pointer-events: none; }
+  #panel::-webkit-scrollbar { width: 6px; }
+  #panel::-webkit-scrollbar-thumb { background: rgba(140,170,230,.28); border-radius: 3px; }
+
+  .pgroup { margin-top: 12px; }
+  .pgroup:first-of-type { margin-top: 6px; }
+  .pgroup > h2 {
+    margin: 0 0 7px; font-size: 10.5px; font-weight: 600; letter-spacing: .14em;
+    text-transform: uppercase; color: var(--dim);
+    display: flex; align-items: center; gap: 7px;
+  }
+  .pgroup > h2::after {
+    content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--panel-line), transparent);
+  }
+
+  /* 形态不给滑杆：它不是可调量，是测量结果。这段文字是解释，不是控件。 */
+  .hintline {
+    font-size: 11px; line-height: 1.85; color: #8b98b4;
+    border-left: 2px solid var(--panel-line); padding-left: 9px;
+  }
+  .hintline b { color: var(--accent); font-weight: 600; }
+  .hintline code {
+    font-family: ui-monospace, "SF Mono", Consolas, monospace;
+    font-size: 10.5px; color: #b9c8e6;
+    background: rgba(120,160,255,.10); border-radius: 3px; padding: 0 4px;
+  }
+
+  .row { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; margin-bottom: 8px; }  .row label { font-size: 12px; color: #c3cee4; }
+  .row .val {
+    font-size: 11px; color: var(--accent); font-variant-numeric: tabular-nums;
+    font-family: ui-monospace, "SF Mono", Consolas, monospace;
+  }
+  .row input[type=range] { grid-column: 1 / -1; }
+
+  input[type=range] {
+    -webkit-appearance: none; appearance: none; width: 100%; height: 16px;
+    background: transparent; margin: 0; cursor: pointer;
+  }
+  input[type=range]::-webkit-slider-runnable-track {
+    height: 3px; border-radius: 2px;
+    background: linear-gradient(90deg, rgba(127,178,255,.75), rgba(127,178,255,.14));
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 11px; height: 11px; margin-top: -4px;
+    border-radius: 50%; background: #cfe0ff; border: 1px solid rgba(255,255,255,.8);
+    box-shadow: 0 0 8px rgba(127,178,255,.8);
+  }
+  input[type=range]::-moz-range-track { height: 3px; border-radius: 2px; background: rgba(127,178,255,.35); }
+  input[type=range]::-moz-range-thumb {
+    width: 11px; height: 11px; border-radius: 50%; background: #cfe0ff;
+    border: 1px solid rgba(255,255,255,.8);
+  }
+
+  .presets { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+  .presets button, .btn {
+    font: inherit; font-size: 11.5px; padding: 6px 4px; cursor: pointer;
+    color: #cfdcf5; background: rgba(127,178,255,.08);
+    border: 1px solid rgba(127,178,255,.20); border-radius: 7px;
+    transition: background .15s, border-color .15s, color .15s;
+  }
+  .presets button:hover, .btn:hover {
+    background: rgba(127,178,255,.18); border-color: rgba(127,178,255,.42); color: #fff;
+  }
+  .presets button.active {
+    background: rgba(127,178,255,.26); border-color: rgba(127,178,255,.62); color: #fff;
+  }
+  .toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 9px 0 0; }
+  .toggle span { font-size: 12px; color: #c3cee4; }
+  .toggle input { width: 32px; height: 18px; accent-color: var(--accent); cursor: pointer; }
+  .rowbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
+
+  /* 左下角读数 */
+  #hud {
+    position: fixed; left: 20px; bottom: 16px;
+    font-family: ui-monospace, "SF Mono", Consolas, monospace;
+    font-size: 11px; color: var(--dim); line-height: 1.75;
+    pointer-events: none; text-shadow: 0 1px 8px rgba(0,0,0,.9);
+  }
+  #hud b { color: #b9cdf0; font-weight: 500; }
+  #hud .warm { color: var(--accent-warm); }
+
+  #togglePanel {
+    position: fixed; right: 16px; top: 16px; z-index: 5;
+    width: 34px; height: 34px; border-radius: 9px; display: none;
+    align-items: center; justify-content: center; font-size: 15px;
+    color: var(--text); background: var(--panel); border: 1px solid var(--panel-line);
+    backdrop-filter: blur(14px); cursor: pointer;
+  }
+  #togglePanel.show { display: flex; }
+
+  #err {
+    position: fixed; inset: 0; display: none; place-items: center; padding: 32px;
+    background: #0b0d14; z-index: 20;
+  }
+  #err div { max-width: 560px; font-size: 13px; line-height: 1.8; color: #ffb3b3; }
+  #err code { color: #ffd9a0; }
+
+  /* ---- 墨迹层：法阵画在平面上的那一层 ---- */
+  #gl { transition: opacity .28s ease; }
+  #ink {
+    position: fixed; inset: 0; width: 100%; height: 100%;
+    display: none; touch-action: none; cursor: crosshair; z-index: 3;
+  }
+  body.inking #ink { display: block; }
+  body.inking #gl { opacity: .26; }
+  body.inking #hud { opacity: .25; }
+  /* 点火后墨迹淡出：法阵已经转化，墨迹本身不该留在场上（§7.5 带不走墨） */
+  body.inked #ink { display: block; animation: inkfade 2.0s ease forwards; }
+  @keyframes inkfade { 0% { opacity: 1 } 55% { opacity: 1 } 100% { opacity: 0 } }
+
+  .btn.primary {
+    background: rgba(255,178,90,.16); border-color: rgba(255,178,90,.45); color: #ffd9a8;
+  }
+  .btn.primary:hover { background: rgba(255,178,90,.30); border-color: rgba(255,178,90,.75); color: #fff; }
+  .btn:disabled { opacity: .35; cursor: default; }
+
+  #inkRead {
+    margin-top: 10px; font-family: ui-monospace, "SF Mono", Consolas, monospace;
+    font-size: 10.5px; line-height: 1.85; color: #8ea3c4;
+  }
+  #inkRead b { color: #b9cdf0; font-weight: 500; }
+  #inkRead .hit { color: var(--accent-warm); }
+  #inkRead .miss { color: #5f6d85; }
+  #inkRead hr { border: 0; border-top: 1px solid rgba(127,178,255,.13); margin: 7px 0; }
+  #inkState {
+    font-size: 10px; font-weight: 400; letter-spacing: .04em;
+    color: #6f7f99; text-transform: none; margin-left: auto;
+  }
+  #inkState.on { color: var(--accent-warm); }
+
+  @media (max-width: 720px) {
+    #panel { width: calc(100vw - 32px); max-height: 52vh; }
+    #title h1 { font-size: 13px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<canvas id="ink"></canvas>
+
+<div id="title">
+  <h1>Mana · 3D Field</h1>
+  <p>体积场 / 测量驱动，无图案库</p>
+  <span class="badge">WebGL2 · 手写 raymarching</span>
+</div>
+
+<button id="togglePanel" title="显示参数">☰</button>
+
+<aside id="panel">
+  <div class="pgroup">
+    <h2>墨迹 → 谱 <span id="inkState">未点火</span></h2>
+    <div class="rowbtns">
+      <button class="btn" id="inkDraw">画墨迹</button>
+      <button class="btn primary" id="inkIgnite" disabled>点火</button>
+    </div>
+    <div class="rowbtns">
+      <button class="btn" id="inkUndo" disabled>退一笔</button>
+      <button class="btn" id="inkClear" disabled>清除</button>
+    </div>
+    <div id="inkRead"></div>
+    <div class="rowbtns" id="inkDemos" style="grid-template-columns:1fr 1fr 1fr 1fr">
+      <button class="btn" data-demo="circle" title="闭合圆 → 空心环">圆</button>
+      <button class="btn" data-demo="tri" title="三瓣 → m=3">三瓣</button>
+      <button class="btn" data-demo="spiral" title="螺旋 → m=1 + 强扭转">螺旋</button>
+      <button class="btn" data-demo="ellipse" title="椭圆 → 各向异性">椭圆</button>
+    </div>
+  </div>
+
+  <div class="pgroup">
+    <h2>预设</h2>
+    <div class="presets" id="presets"></div>
+  </div>
+
+  <div class="pgroup">
+    <h2>形态</h2>
+    <div class="hintline">
+      形态参数<b>全部</b>由墨迹测量给出，这里一个滑杆都没有：
+      笔数 → 壳数，rMean → 半径，rStd → 间距/壳厚/颗粒，
+      中心覆盖 → Fill，闭合 → 压扁，argmax A<sub>m</sub> → 环向阶，
+      曲率×手性 → 扭转/自旋，长短轴比 → 各向异性。
+      <b>热</b>也是测出来的：应力（转向率）× 结构（瓣幅）+ 浓度（填充）+ 回路，再按笔数摊薄。
+      <br><br>
+      手调形态等于内置图案库。画一笔，或选上方预设（预设本身就是一笔墨迹）。
+    </div>
+  </div>
+
+  <div class="pgroup">
+    <h2>成像</h2>
+    <div id="g-image"></div>
+    <div class="hintline" style="margin-top:8px">
+      只剩曝光与辉光 —— 这是镜头，不是物体。
+      颗粒 / 核心 / 光学密度 / 热 / 步数都已交给测量与固定值，
+      其中步数可用 <code>?steps=</code> 调。
+    </div>
+    <label class="toggle"><span>自动旋转</span><input type="checkbox" id="autoRotate" checked></label>
+    <label class="toggle"><span>循环（生长 → 峰值 → 消散）</span><input type="checkbox" id="loopSpell" checked></label>
+    <div class="rowbtns">
+      <button class="btn" id="resetView">重置视角</button>
+      <button class="btn" id="randomize">随机一笔</button>
+    </div>
+  </div>
+</aside>
+
+<div id="hud"></div>
+
+<div id="err"><div id="errMsg"></div></div>
+
+<script>
+"use strict";
+
+/* ============================================================
+   Mana 3D — 把 theory §23 的场升到三维
+   ------------------------------------------------------------
+   2D 原式（v6.x）：
+     Sum = Σ_b w_b · g_b(u − r0_b(θ)) · [bias_b + Σ_m A_bm cos(mθ − P_bm)] · ENV_b(t)
+     r0_b(θ) = ρ_b (1 + Σ_m RA_bm cos(mθ − RP_bm))
+     g_b(x) = exp(−(x/w_b)²)
+   3D 改动（theory §27-27 列出的代价）：
+     u → 球半径 r；θ → 方位角；新增极角 φ（仰角）
+     角向谱 → 柱谐近似：环向阶 m（绕轴）。极向阶 n 需 3D 分布，墨迹给不出，已删除
+     壳剖面仍是内外对称的高斯 ⇒ 必须保留 Fill（§22.1 / S33）
+   不动的东西：温度剖面 T = lerp(d(1−0.85d), d², Heat)、lean 以 1 为中心、
+              颗粒、以及"不查表"——预设只是参数包，不是图案
+   ============================================================ */
+
+const canvas = document.getElementById('gl');
+const hud = document.getElementById('hud');
+const panel = document.getElementById('panel');
+const togglePanel = document.getElementById('togglePanel');
+const errBox = document.getElementById('err');
+const errMsg = document.getElementById('errMsg');
+
+// URL 参数：?p=预设 & 任意参数覆盖 & still=1 单帧
+const QS = new URLSearchParams(location.search);
+const STILL = QS.get('still') === '1';
+
+function fail(msg) {
+  errBox.style.display = 'grid';
+  errMsg.innerHTML = msg;
+  throw new Error(msg.replace(/<[^>]+>/g, ' '));
+}
+
+const gl = canvas.getContext('webgl2', {
+  antialias: false, alpha: false, depth: false, stencil: false,
+  powerPreference: 'high-performance',
+  // 单帧模式下必须保留缓冲，否则合成一次之后就被清空（截图会是全黑）
+  preserveDrawingBuffer: STILL
+});
+if (!gl) {
+  fail('<b>这个浏览器没有 WebGL2。</b><br><br>' +
+       '请用较新的 Chrome / Edge / Firefox / Safari 打开；' +
+       '如果是内嵌浏览器，试试在独立窗口里打开这个文件。');
+}
+
+/* ---------------- shader ---------------- */
+
+const VERT = `#version 300 es
+void main() {
+  // 一个覆盖全屏的三角形，不需要任何顶点缓冲
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const FRAG = `#version 300 es
+precision highp float;
+
+out vec4 fragColor;
+
+uniform vec2  uRes;
+uniform float uTime;
+uniform vec3  uCamPos;
+uniform mat3  uCamBasis;
+uniform float uTanHalfFov;
+
+uniform int   uShells;
+uniform float uRho[3];
+uniform float uWidth[3];
+uniform float uWeight[3];
+uniform float uFill;
+/* 角向谱：uSA[m] = A_m·GAIN，uSC/uSS[m] = cos P_m / sin P_m，m = 1..8（m=0 恒为 0）
+   跨过法阵边界带走的是整条谱（§7.5），不是一个 m。
+   旧版只传 orderM/amp/phase 三个数，等于把谱压成一个峰；连续谱（螺旋）
+   装不进一个峰，只好在 JS 里给螺旋开特例。整条谱传进来，特例就不需要了。 */
+uniform float uSA[9];
+uniform float uSC[9];
+uniform float uSS[9];
+/* 平方归一：1/(1+½ΣA²)。让无瓣的场和满瓣的场落在同一亮度尺度 ——
+   原来这是「m=0 乘 1、有瓣乘 0.62」的硬开关，现在由谱自己算。 */
+uniform float uNorm;
+uniform float uTwist;
+uniform float uSpin;
+uniform float uSquash;
+uniform float uHeat;
+uniform float uGrain;
+uniform float uCore;
+uniform float uHole;
+/* 墨迹测量出来的量（§7.5：跨过法阵边界只能带走谱）
+   uAniso / uAxis = 面内协方差 RA/RP —— 墨迹是椭圆，场就是椭圆
+   取中性值时与旧版逐位一致：uAniso=1 */
+uniform float uAniso;
+uniform float uAxis;
+uniform float uDensity;
+uniform float uExposure;
+uniform vec3  uLight;
+uniform int   uSteps;
+/* 时间轴（v8.4/v8.5 的 3D 版）
+   uGrow —— 0→1，壳从中心长到满。不是"淡入"：半径真的在走，所以能看见"长出来"。
+   uFade —— 1→0，存活度。衰减时整体变暗并向外膨胀（消散，不是关机）。 */
+uniform float uGrow;
+uniform float uFade;
+
+const float BOUND = 1.22;
+
+/* ---- 噪声 ---- */
+float hash13(vec3 p3) {
+  p3 = fract(p3 * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+/* 便宜的三维湍流：三条正弦互锁，比 8 次 hash 插值快得多，形状也更"卷" */
+float turb(vec3 p) {
+  float a = sin(p.x * 2.1 + sin(p.y * 1.7 + 0.6))
+          * sin(p.y * 2.3 + sin(p.z * 1.9 + 1.4))
+          * sin(p.z * 2.5 + sin(p.x * 2.2 + 2.1));
+  float b = sin(p.x * 5.3 + 1.7) * sin(p.y * 4.9 + 2.3) * sin(p.z * 5.7 + 0.9);
+  return 0.5 + 0.5 * (0.72 * a + 0.28 * b);
+}
+
+/* ---- 色带：冷 / 热各四站，按 uHeat 混合（§25 温度剖面） ---- */
+vec3 emission(vec3 p, float d) {
+  // 渐近映射：d 再大也不会把色带顶死，中调永远留在饱和区
+  // 常数 1.15 是量出来的：d≈1 落在中调、d≈2.5 才烧到白。
+  // 用 0.55 的话 d=1 只到 0.42，T=t² 永远上不了 0.5 —— 整幅画没有高光。
+  float t = 1.0 - exp(-d * 1.05);
+  // 冷的永远到不了白；热的脊线烧白 —— 同一个 T，两种材质
+  float T = mix(t * (1.0 - 0.85 * t), t * t, uHeat);
+
+  // 中间调必须**高饱和**。原来的冷色 R/G 偏高（0.10/0.34），乘上超线性发射后
+  // 三个通道一起冲过 ACES 的肩线，蓝色被去饱和成灰紫 —— 看上去像"白雾"。
+  // 压 R/G、只提 B，蓝色才留得住，白只出现在真正的高光。
+  vec3 cold = mix(vec3(0.030, 0.010, 0.160), vec3(0.060, 0.260, 0.950), smoothstep(0.00, 0.30, T));
+  cold = mix(cold, vec3(0.280, 0.780, 1.000), smoothstep(0.30, 0.66, T));
+  cold = mix(cold, vec3(0.930, 0.985, 1.000), smoothstep(0.66, 0.96, T));
+
+  vec3 hot  = mix(vec3(0.16, 0.01, 0.01), vec3(0.90, 0.13, 0.02), smoothstep(0.00, 0.26, T));
+  hot  = mix(hot,  vec3(1.00, 0.52, 0.08), smoothstep(0.24, 0.60, T));
+  hot  = mix(hot,  vec3(1.00, 0.94, 0.78), smoothstep(0.58, 0.92, T));
+
+  vec3 c = mix(cold, hot, uHeat);
+
+  // 位置色偏：内热外冷 —— 体积要有"里面"才不是一张贴图
+  float rr = length(p);
+  float inner = smoothstep(0.80, 0.05, rr);
+  vec3 coolTint = mix(vec3(0.35, 0.60, 1.25), vec3(0.95, 0.62, 0.40), uHeat);
+  c = mix(c * coolTint, c * vec3(1.15, 1.05, 0.95), inner * 0.75);
+
+  // 发射强度必须**超线性**：线性增益在 ACES 下只会让整幅画一起变亮变灰，
+  // 因为脊线和中间调同时被压到同一条肩线上。d² 让脊线（d≈3）拿到 5 倍、
+  // 中间调（d≈1）只有 0.5 倍 —— 高光才烧得出来，色调才留得住。
+  float boost = d * d * 0.55;
+  return c * (0.22 + 0.95 * T) * (0.25 + boost);
+}
+
+/* ---- 场 ----
+   grainAmt 分开传：表面要平滑，光晕才要满噪声 */
+float fieldDensity(vec3 p, float grainAmt) {
+  // 压扁 / 拉长（3D 新增：2D 里没有第三个轴可压）
+  vec3 q = vec3(p.x, p.y * uSquash, p.z);
+
+  // 消散：场向外膨胀。uFade=1 时除以 1，与没有时间轴的旧版逐位一致。
+  // 只变暗不膨胀会像"关灯"，膨胀才像"散开"。
+  q /= (1.0 + 0.22 * (1.0 - uFade));
+
+  // 面内各向异性：墨迹的协方差主轴 / 长短轴比。
+  // 墨迹画的是椭圆，场就该是椭圆 —— 这是"测量驱动"最容易看见的一条。
+  // 注意是乘不是除：uAniso 是长轴/短轴比，要让短轴变短。
+  // 写成除法会把短轴拉长（实测 z 方向物理半径 0.73×1.65=1.20 > BOUND=1.12，
+  // 场被包围球切掉一块，画面偏出中心）。
+  // uAniso=1 时整个 if 不进去，与旧版逐位一致。
+  if (uAniso > 1.001) {
+    float ca = cos(uAxis);
+    float sa = sin(uAxis);
+    // 用标量写，不用 vec2 + swizzle 复合赋值 —— SwiftShader 上那会编译失败
+    float x1 =  ca * q.x + sa * q.z;
+    float z1 = -sa * q.x + ca * q.z;
+    z1 *= uAniso;                                     // 沿短轴压缩
+    q.x = ca * x1 - sa * z1;
+    q.z = sa * x1 + ca * z1;
+  }
+
+  float r = length(q);
+
+  float rOuter = max(uRho[2] + 3.0 * uWidth[0] + 0.04, 0.90);
+  if (r > min(BOUND, rOuter)) return 0.0;
+
+  float theta = atan(q.z, q.x);
+  float phi   = asin(clamp(q.y / max(r, 1e-4), -1.0, 1.0));
+
+  // 生长：壳半径从 25% 走到 100%。留 25% 的底是因为从 0 起跳会让三四个壳
+  // 全叠在原点，密度爆掉、画面中心先烧成一个白点，看不出"长出来"。
+  float growR = mix(0.25, 1.0, uGrow);
+
+  // 阶数为 0 时 lobe 取 0，保证"没有瓣"是精确的均匀，而不是整体变亮
+  // 扭转 β：2D 里是 cos(m(θ + β(u−ρ)))，3D 里 u 换成 r，于是瓣被拧成臂
+  // 两个相位，别混用：
+  //   phA —— 角向调制用，**只随 θ**。相位一旦随半径变，体积积分沿射线
+  //          把整段路径的不同相位平均掉：涡的双臂就是这样糊成毛球的。
+  //   phN —— 噪声取样用，随半径转（含 twist），于是噪声纹理沿径向拧成丝。
+  // 2D 里 u 是壳参数（一个值），3D 里换成连续半径就会出这个错。
+  float spin = uSpin * uTime;
+  // 刚体旋转：整个角向图案绕轴转 spin，所以第 m 阶的相位推进是 m·spin。
+  // 旧版写成 cos(m·phA − spin)，各阶同速推相位 —— 那不是旋转，是变形。
+  float phA  = theta;
+  float phN  = theta - spin + uTwist * (r - uRho[0] * growR) * 0.5;
+
+  /* 完整谱：8 阶全叠。这一条式子就是「场 = 墨迹的谱」，没有挑阶。
+     8 个 cos 逐个算太贵（每个采样点都要算一次），用切比雪夫递推：
+       cos(mx) = 2cos(x)·cos((m−1)x) − cos((m−2)x)
+     一次 cos/sin 换 8 阶 —— 比旧版那两个 cos 还便宜。
+     极向阶 n 已删除：墨迹画在平面上，没有极向信息，测不出来。 */
+  float angX = phA - spin;
+  float cx = cos(angX), sx = sin(angX);
+  float c0 = 1.0, s0 = 0.0, c1 = cx, s1 = sx;
+  float lobeS = 0.0;
+  for (int m = 1; m < 9; m++) {
+    // cos(mx + P_m) = cos(mx)·cos P_m − sin(mx)·sin P_m
+    lobeS += uSA[m] * (c1 * uSC[m] - s1 * uSS[m]);
+    float c2 = 2.0 * cx * c1 - c0;
+    float s2 = 2.0 * cx * s1 - s0;
+    c0 = c1; c1 = c2; s0 = s1; s1 = s2;
+  }
+
+  // ---- 噪声先算：它要做两件事，不能只做第二件 ----
+  // 只把密度乘一个噪声系数，几十步体积积分会把它平均掉（这就是"糊"的真因）；
+  // 真正给结构的是域位移：沿径向把壳揉皱，射线第一次撞上的位置就有了形状。
+  // 位移幅度必须和壳厚同量级 —— 超过它，壳会被撕成孤立颗粒（"锈海绵"）。
+  float nLow = 0.5, nHi = 0.5, n = 0.5, wisp = 1.0;
+  if (grainAmt > 0.001) {
+    // 各向同性噪声在球上只能长出"疙瘩"。要丝缕，就得沿扭转臂取样：
+    // 环向坐标用 phN（含 twist），于是噪声图案随半径转动 → 拧成螺旋。
+    // 用 cos/sin 而不是裸 θ，是为了在 ±π 接缝处不裂开。
+    vec3 dir = vec3(cos(phN) * cos(phi), sin(phi), sin(phN) * cos(phi));
+    // 等值面要"斜着绕"才是丝；纯 dir 采样得到的是从中心射出的锥面（海胆刺）。
+    // 让半径进采样坐标：环向用 phN（含 twist），径向用 r —— 两者交叉就成螺旋带。
+    vec3 sLow = vec3(cos(phN) * 2.6, r * 5.0, sin(phN) * 2.6);
+    vec3 sHi  = vec3(cos(phN) * 5.5, r * 11.0, sin(phN) * 5.5);
+    nLow = turb(sLow + vec3(0.0, uTime * 0.35, 0.0));
+    nHi  = turb(sHi  + vec3(uTime * 0.22, 0.0, uTime * 0.31));
+    n = 0.62 * nLow + 0.38 * nHi;
+    // pow 让"亮的地方是少数"，暗处才有洞（§25 Grain）。
+    // 幂次 2.6 是关键：1.7 出来的只是"脏"，2.6 才是"丝"。
+    wisp = pow(clamp(n * 1.05, 0.0, 1.0), 3.2) * 4.0;
+  }
+  float warp = (nLow - 0.5) * 2.0 * 0.055 * grainAmt;
+
+  float sum = 0.0;
+  for (int b = 0; b < 3; b++) {
+    if (b >= uShells) break;
+
+    float rho = uRho[b] * growR;
+    // 生长中壳更厚更软：还没定型的壳是弥散的，定型后收成 0.052。
+    float w   = max(uWidth[b], 0.004) * (1.0 + 0.9 * (1.0 - uGrow));
+
+    // 轮廓：壳半径随方向起伏（RA/RP 的最低阶形态），再叠域位移
+    float wob = 1.0 + 0.17 * lobeS * 0.6;
+    float r0  = rho * wob + warp;
+
+    float x = (r - r0) / w;
+    float g = exp(-x * x * 1.35);
+
+    // Fill：壳剖面内外对称，所以"里面是满的"只能显式加（S33）
+    if (r < r0) g = g + uFill * (1.0 - g);
+
+    // 角向：整条谱叠出来的起伏，平方后按 uNorm 归一
+    float ang = max(1.0 + lobeS, 0.0);
+    ang = ang * ang * uNorm;
+
+    sum += uWeight[b] * g * ang;
+  }
+
+  // 空腔：按**柱半径**挖，不是球半径。球壳中心本来就空，挖球半径等于没挖；
+  // 而压扁后的壳投影是实心盘，只有沿轴挖洞才能看见环。uHole=0 时逐位不变。
+  // 过渡带必须窄：用 hole*0.55 起跳时，从 0.43 一路渐变到 0.78，
+  // 宽 0.35 —— 那是 rho0 的 42%，细环会被糊成一个粗盘。
+  if (uHole > 0.001) {
+    // 洞也跟着长，否则生长阶段洞是满尺寸、壳是小的，环会变成一个粗甜甜圈
+    float cyl = length(vec2(q.x, q.z));
+    sum *= smoothstep(uHole * growR * 0.90, uHole * growR, cyl);
+  }
+
+  // 核心：让"球"有本体，而不是一个空壳
+  sum += uCore * exp(-r * r * 7.0);
+
+  // 这里原来有一段 lean：sum *= 1 + 0.35*0.30*tanh(2.2*dot(q, (0.94,0.22,0.26)))
+  // 已删。2D 里 lean 由 Aim 驱动（§24 轴 5），3D 里 aim 测得出却没有对应的场轴 ——
+  // 那个方向是写死的常量，等于"编一个不对称"。测不出的形态就不该存在，
+  // 哪怕它让画面好看一点。
+
+  if (grainAmt > 0.001) sum *= mix(1.0, wisp, grainAmt);
+
+  // 存活度：uFade=1 时乘 1，逐位不变。衰减不是"关机"，场还在，只是不再发光。
+  sum *= uFade;
+
+  return max(sum, 0.0);
+}
+
+float fieldDensity(vec3 p) { return fieldDensity(p, uGrain); }
+
+/* ---- 光线与包围球 ---- */
+bool hitSphere(vec3 ro, vec3 rd, float rad, out float t0, out float t1) {
+  float b = dot(ro, rd);
+  float c = dot(ro, ro) - rad * rad;
+  float h = b * b - c;
+  if (h < 0.0) return false;
+  h = sqrt(h);
+  t0 = -b - h;
+  t1 = -b + h;
+  return t1 > 0.0;
+}
+
+vec3 aces(vec3 x) {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+
+void main() {
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
+  vec3 rd = normalize(uCamBasis * vec3(uv * 2.0 * uTanHalfFov, 1.0));
+  vec3 ro = uCamPos;
+  vec3 L  = normalize(uLight);
+
+  vec3  col   = vec3(0.0);
+  float trans = 1.0;
+
+  float t0, t1;
+  if (hitSphere(ro, rd, BOUND, t0, t1)) {
+    t0 = max(t0, 0.0);
+    float dt = (t1 - t0) / float(uSteps);
+    float jitter = hash13(vec3(gl_FragCoord.xy, uTime * 7.0));
+
+    for (int i = 0; i < 256; i++) {
+      if (i >= uSteps) break;
+      float t = t0 + (float(i) + jitter) * dt;
+      vec3  p = ro + rd * t;
+      float d = fieldDensity(p, uGrain);
+      if (d > 0.0020) {
+        float sigma = d * uDensity;
+        float a = 1.0 - exp(-sigma * dt);
+
+        // 朝光源单点遮蔽：发光体不需要被打亮，但人眼靠明暗读深度 —— 这就是那个深度
+        float dL  = fieldDensity(p + L * 0.28, uGrain);
+        float lit = exp(-2.2 * dL * uDensity);
+
+        // 边缘发光：壳是球面，所以"侧影"处才厚。用径向当近似法线，两条指令换一个球体感。
+        float rim = pow(1.0 - abs(dot(normalize(p + vec3(1e-5)), rd)), 2.2);
+
+        col += trans * emission(p, d) * a * (0.62 + 0.72 * lit) * (0.42 + 1.70 * rim);
+        trans *= 1.0 - a;
+        if (trans < 0.008) break;
+      }
+    }
+  }
+
+  // 背景：暗场 + 极弱渐变（不给参照物，只给深度感）
+  vec3 bg = mix(vec3(0.004, 0.005, 0.011), vec3(0.016, 0.021, 0.040), 0.5 - 0.5 * rd.y);
+  // 曝光只给场，不给背景 —— 背景吃曝光会把整幅画的底色抬成灰，所有预设一起发灰。
+  col = col * uExposure + bg * trans;
+
+  // 输出**曝光后的线性 HDR**：曝光必须在这一步乘，因为 bloom 的亮部提取要看到它。
+  // 放在合成阶段的话，阈值 0.55 面对的是没曝光的原始值 —— 一个像素都提不出来。
+  fragColor = vec4(col, 1.0);
+}`;
+
+/* ---------------- 后处理：bloom ----------------
+   发光体没有 bloom 就只有"颜色"没有"光"。三步：
+   亮部提取+横模糊 → 纵模糊 → 合成（曝光 → ACES → 伽马 → 暗角） */
+
+const POST_VERT = `#version 300 es
+out vec2 vUv;
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  vUv = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+const BLUR_FRAG = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 fragColor;
+uniform sampler2D uTex;
+uniform vec2  uTexel;    // 只给一个方向：(1/w,0) 或 (0,1/h)
+uniform float uBright;   // >0.5 时顺带做亮部提取
+uniform float uThresh;
+
+void main() {
+  vec3 c = texture(uTex, vUv).rgb * 0.2270;
+  c += (texture(uTex, vUv + vec2(uTexel.x, uTexel.y)).rgb
+      + texture(uTex, vUv - vec2(uTexel.x, uTexel.y)).rgb) * 0.1946;
+  c += (texture(uTex, vUv + vec2(2.0 * uTexel.x, 2.0 * uTexel.y)).rgb
+      + texture(uTex, vUv - vec2(2.0 * uTexel.x, 2.0 * uTexel.y)).rgb) * 0.1216;
+  c += (texture(uTex, vUv + vec2(3.0 * uTexel.x, 3.0 * uTexel.y)).rgb
+      + texture(uTex, vUv - vec2(3.0 * uTexel.x, 3.0 * uTexel.y)).rgb) * 0.0540;
+  c += (texture(uTex, vUv + vec2(4.0 * uTexel.x, 4.0 * uTexel.y)).rgb
+      + texture(uTex, vUv - vec2(4.0 * uTexel.x, 4.0 * uTexel.y)).rgb) * 0.0162;
+  if (uBright > 0.5) c = max(c - uThresh, vec3(0.0));
+  fragColor = vec4(c, 1.0);
+}`;
+
+const COMP_FRAG = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform sampler2D uScene;
+uniform sampler2D uBloom;
+uniform vec2  uRes;
+uniform float uBloomAmt;
+
+vec3 aces(vec3 x) {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+}
+
+void main() {
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
+
+  vec3 c = texture(uScene, vUv).rgb;
+  c += texture(uBloom, vUv).rgb * uBloomAmt;
+
+  c = aces(c);
+  c = pow(c, vec3(1.0 / 2.2));
+
+  float v = smoothstep(1.40, 0.28, length(uv));
+  c *= mix(0.62, 1.0, v);
+
+  c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
+
+  fragColor = vec4(c, 1.0);
+}`;
+
+function compile(type, src, name) {
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    const log = String(gl.getShaderInfoLog(sh) || '');
+    // 出错时绝不能在这里再崩一次：src 可能不是字符串（曾经就因为
+    // src.split 不是函数，把"编译失败"变成了"黑屏无提示"）
+    let lines = '';
+    try {
+      lines = String(src).split('\n')
+        .map((l, i) => String(i + 1).padStart(3, ' ') + '| ' + l).join('\n');
+    } catch (_) { lines = '(源码无法展开)'; }
+    console.error(name + ' 编译失败\n' + log + '\n' + lines);
+    fail('<b>' + name + ' 编译失败</b><br><br><code>' +
+         log.replace(/\n/g, '<br>').replace(/</g, '&lt;') + '</code>');
+  }
+  return sh;
+}
+
+function makeProg(vsSrc, fsSrc, name) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, vsSrc, name + '.vert'));
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fsSrc, name + '.frag'));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    fail('<b>' + name + ' 链接失败</b><br><br><code>' +
+         String(gl.getProgramInfoLog(p)).replace(/</g, '&lt;') + '</code>');
+  }
+  return p;
+}
+
+const progScene = makeProg(VERT, FRAG, 'scene');
+const progBlur  = makeProg(POST_VERT, BLUR_FRAG, 'blur');
+const progComp  = makeProg(POST_VERT, COMP_FRAG, 'comp');
+
+// 全屏三角形不需要顶点属性，一个空 VAO 就够
+gl.bindVertexArray(gl.createVertexArray());
+
+function locs(p, names) {
+  const o = {};
+  for (const n of names) o[n] = gl.getUniformLocation(p, n);
+  return o;
+}
+
+const U = locs(progScene, [
+  'uRes','uTime','uCamPos','uCamBasis','uTanHalfFov',
+  'uShells','uRho','uWidth','uWeight','uFill',
+  'uSA','uSC','uSS','uNorm','uTwist','uSpin','uSquash',
+  'uHeat','uGrain','uCore','uHole','uDensity','uExposure',
+  'uAniso','uAxis',
+  'uLight','uSteps','uGrow','uFade'
+]);
+const UB = locs(progBlur, ['uTex', 'uTexel', 'uBright', 'uThresh']);
+const UC = locs(progComp, ['uScene', 'uBloom', 'uRes', 'uBloomAmt']);
+
+/* ---------------- 渲染目标 ----------------
+   HDR 优先：8 位缓冲在 1.0 就截断，亮部全被削平，bloom 就提不出东西。 */
+
+const hasFloatRT = !!gl.getExtension('EXT_color_buffer_float');
+const RT_IFMT = hasFloatRT ? gl.RGBA16F : gl.RGBA8;
+const RT_TYPE = hasFloatRT ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE;
+
+function makeTarget(w, h) {
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, RT_IFMT, w, h, 0, gl.RGBA, RT_TYPE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return { fbo, tex };
+}
+
+let rtScene = null, rtA = null, rtB = null;
+let bw = 1, bh = 1;
+
+function rebuildTargets() {
+  for (const rt of [rtScene, rtA, rtB]) {
+    if (!rt) continue;
+    gl.deleteFramebuffer(rt.fbo);
+    gl.deleteTexture(rt.tex);
+  }
+  rtScene = makeTarget(cw, ch);
+  // bloom 走 1/4 分辨率：反正要糊，省 16 倍填充
+  bw = Math.max(1, cw >> 2);
+  bh = Math.max(1, ch >> 2);
+  rtA = makeTarget(bw, bh);
+  rtB = makeTarget(bw, bh);
+}
+
+/* ---------------- 参数 ---------------- */
+
+const P = {
+  shells: 2,
+  rho0: 0.38,
+  spread: 0.30,
+  width: 0.052,
+  fill: 0.05,
+  squash: 1.0,
+  // 角向谱：A_m、cos P_m、sin P_m（m=1..8），全部由 measureInk 写入。
+  // 参数表里没有「阶」这个数了 —— 场不是某个 m 的场，是整条谱的场。
+  specA: new Float32Array(9),
+  specC: new Float32Array(9),
+  specS: new Float32Array(9),
+  norm: 1.0,
+  conc: 0, cont: 0,
+  twist: 3.2,
+  spin: 1.4,
+  heat: 0.30,
+  grain: 0.80,
+  core: 0.10,
+  hole: 0.00,
+  aniso: 1.0,
+  axis: 0.0,
+  density: 1.4,
+  exposure: 1.8,
+  bloom: 1.50,
+  steps: 96,
+  autoRotate: true
+};
+
+// 预设 = **预置的一笔墨迹**，不是参数包。
+// 这样整个 demo 只有一条路径：墨迹 → 测量 → 场。
+// 这里只允许给两件东西：画什么（ink）、怎么拍（exposure/bloom/cam）。
+// 形态参数一个都不许写，材质（heat）也不许写 —— 温度是反应的读数，不是设定。
+const PRESETS = {
+  '环':   { ink: () => [{ pts: ringPts(0.72) }],
+            exposure: 2.6, bloom: 1.7,
+            cam: { yaw: 0.55, pitch: 1.30, dist: 3.05 } },
+  '盘':   { ink: () => [{ pts: discPts(0.70) }],
+            exposure: 1.5, bloom: 1.5,
+            cam: { yaw: 0.72, pitch: 0.40, dist: 3.15 } },
+  '三瓣': { ink: () => [{ pts: starPts(0.68, 3) }],
+            exposure: 1.8, bloom: 1.5,
+            cam: { yaw: 0.72, pitch: 0.80, dist: 3.15 } },
+  '涡':   { ink: () => [{ pts: spiralPts(2.4, 0.72) }],
+            exposure: 1.8, bloom: 1.5,
+            cam: { yaw: 0.72, pitch: 0.26, dist: 3.15 } },
+  '椭圆': { ink: () => [{ pts: ellPts(0.82, 0.42) }],
+            exposure: 2.0, bloom: 1.6,
+            cam: { yaw: 0.72, pitch: 0.30, dist: 3.15 } },
+  '法阵': { ink: sigilPts,
+            exposure: 1.7, bloom: 1.5,
+            cam: { yaw: 0.50, pitch: 0.86, dist: 3.05 } }
+};
+
+const SLIDERS = {
+  // 只剩两个。判据：**这个量墨迹能测出来吗？**
+  //   exposure —— 测不出。这是"拍多亮"，不是"场多亮"。
+  //   bloom    —— 测不出。这是镜头，不是物体。
+  // 反例（已删）：grain 由 rStd 测得出、core 由闭合/覆盖测得出、
+  //   density 由弧长测得出、heat 由反应的应力/结构/浓度测得出 ——
+  //   它们有测量来源，留在面板上就是绕过测量的后门。
+  'g-image': [
+    { k: 'exposure', label: '曝光',    min: 0.3, max: 2.6, step: 0.02, fmt: v => v.toFixed(2) },
+    { k: 'bloom',    label: '辉光',    min: 0,   max: 2.5, step: 0.05, fmt: v => v.toFixed(2) }
+  ]
+};
+
+const inputs = {};
+
+function buildUI() {
+  for (const [gid, list] of Object.entries(SLIDERS)) {
+    const host = document.getElementById(gid);
+    for (const s of list) {
+      const row = document.createElement('div');
+      row.className = 'row';
+      const lab = document.createElement('label');
+      lab.textContent = s.label;
+      const val = document.createElement('span');
+      val.className = 'val';
+      val.textContent = s.fmt(P[s.k]);
+      const inp = document.createElement('input');
+      inp.type = 'range';
+      inp.min = s.min; inp.max = s.max; inp.step = s.step; inp.value = P[s.k];
+      inp.addEventListener('input', () => {
+        P[s.k] = parseFloat(inp.value);
+        val.textContent = s.fmt(P[s.k]);
+        markPreset(null);
+      });
+      row.append(lab, val, inp);
+      host.appendChild(row);
+      inputs[s.k] = { inp, val, fmt: s.fmt };
+    }
+  }
+
+  const presetHost = document.getElementById('presets');
+  for (const name of Object.keys(PRESETS)) {
+    const b = document.createElement('button');
+    b.textContent = name;
+    b.dataset.preset = name;
+    b.addEventListener('click', () => applyPreset(name));
+    presetHost.appendChild(b);
+  }
+}
+
+function syncUI() {
+  for (const k in inputs) {
+    inputs[k].inp.value = P[k];
+    inputs[k].val.textContent = inputs[k].fmt(P[k]);
+  }
+  document.getElementById('autoRotate').checked = P.autoRotate;
+  document.getElementById('loopSpell').checked = spell.loop;
+}
+
+function markPreset(name) {
+  document.querySelectorAll('#presets button').forEach(b => {
+    b.classList.toggle('active', b.dataset.preset === name);
+  });
+}
+
+function applyPreset(name) {
+  const p = PRESETS[name];
+  if (!p) return;
+  if (ink.mode) setInkMode(false);
+
+  // 预设 = 预置的一笔墨迹，走**同一条**测量路径。
+  // 形态参数一个都不在这里写：写了就绕过了测量，等于内置图案库。
+  clearTimeout(ink.fadeTimer);
+  document.body.classList.remove('inked');
+  ink.strokes = p.ink();
+  ink.fired = false;
+  resizeInk();
+  ignite();
+
+  // 只剩"怎么拍"允许预设指定：同一笔墨迹只能有一种温度，
+  // 因为温度是反应剧烈程度的读数，不是打光选择。
+  P.exposure = p.exposure;
+  P.bloom = p.bloom;
+  if (p.cam) { cam.yaw = p.cam.yaw; cam.pitch = p.cam.pitch; cam.dist = p.cam.dist; }
+  velYaw = velPitch = 0;
+
+  syncUI();
+  markPreset(name);
+
+  // 预设是"已经画好的法阵"：点火即完成，不演一遍淡出。
+  // 手画路径保留淡出 —— 那是"看着它转化"的叙事，预设没有这个叙事。
+  clearTimeout(ink.fadeTimer);
+  document.body.classList.remove('inked');
+  ink.strokes.length = 0;
+  ink.fired = false;
+  updateInkButtons();
+  drawInk();
+}
+
+/* ---------------- 相机 ---------------- */
+
+const cam = { yaw: 0.72, pitch: 0.26, dist: 3.15 };
+let velYaw = 0, velPitch = 0;
+let dragging = false, lastX = 0, lastY = 0;
+
+canvas.addEventListener('pointerdown', e => {
+  dragging = true; lastX = e.clientX; lastY = e.clientY;
+  canvas.classList.add('dragging');
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  lastX = e.clientX; lastY = e.clientY;
+  velYaw = -dx * 0.006;
+  velPitch = dy * 0.006;
+  cam.yaw += velYaw;
+  cam.pitch = clamp(cam.pitch + velPitch, -1.45, 1.45);
+});
+function endDrag(e) {
+  if (!dragging) return;
+  dragging = false;
+  canvas.classList.remove('dragging');
+  try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+}
+canvas.addEventListener('pointerup', endDrag);
+canvas.addEventListener('pointercancel', endDrag);
+
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  cam.dist = clamp(cam.dist * (1 + Math.sign(e.deltaY) * 0.09), 1.5, 8.0);
+}, { passive: false });
+
+// 双指缩放
+let pinch = null;
+canvas.addEventListener('touchmove', e => {
+  if (e.touches.length !== 2) return;
+  e.preventDefault();
+  const d = Math.hypot(
+    e.touches[0].clientX - e.touches[1].clientX,
+    e.touches[0].clientY - e.touches[1].clientY
+  );
+  if (pinch != null) cam.dist = clamp(cam.dist * (pinch / d), 1.5, 8.0);
+  pinch = d;
+}, { passive: false });
+canvas.addEventListener('touchend', () => { pinch = null; });
+
+function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+// 平滑阶跃：判据要连续。硬阈值会把 1.29 和 1.31 判成两种东西，
+// 手画一笔稍微抖一下，场就跳一个形态 —— 那不是测量，是抽签。
+function sm01(x) { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); }
+
+// 谱的读数：列出幅度最大的三阶。场不是「一个 m」的场，所以不再只报一个数。
+function topSpec(A) {
+  const idx = [];
+  for (let m = 1; m <= 8; m++) if (A[m] > 0.06) idx.push([m, A[m]]);
+  if (!idx.length) return '<span class="miss">m = 0（轴对称）</span>';
+  idx.sort((p, q) => q[1] - p[1]);
+  return idx.slice(0, 3).map(([m, a]) => m + ':' + a.toFixed(2)).join('&nbsp; ');
+}
+
+/* ============================================================
+   墨迹层 —— 主线：法阵是画在平面上的墨迹，魔法从它的极坐标谱升起
+   ------------------------------------------------------------
+   §7.5 法阵 = 测量 + 催化 + 点火（名词 / 结构）
+        魔法 = 一次转变的事件（动词 / 过程）
+        跨过法阵边界**只能带走谱** —— 墨迹本身带不走
+   所以这里只做三件事：
+     1. 采集墨迹（在屏幕上画）
+     2. 测量（下面 measureInk，每一项都对应 theory 里的一个量）
+     3. 点火（把谱写进参数，墨迹转暖色，场亮起）
+
+   一条纪律：**测不到的就不写**。
+   Heat / Grain 是材质，平面墨迹给不出；极向阶 n 需要 3D 分布，已删除。
+   这两样留在滑杆上，读数区明确标「未测」。
+   ============================================================ */
+
+const inkCanvas = document.getElementById('ink');
+const ictx = inkCanvas.getContext('2d');
+
+let inkW = 1, inkH = 1, inkOx = 0, inkOy = 0, inkR = 1;
+
+const ink = {
+  strokes: [],     // [{ pts: [{x,y}] }]，x/y 为归一化坐标，原点在画布中心，1 = 短边半径
+  cur: null,
+  mode: false,
+  fired: false
+};
+
+function inkToPx(x) { return inkOx + x * inkR; }
+function inkToPy(y) { return inkOy + y * inkR; }
+
+function inkNorm(e) {
+  const r = inkCanvas.getBoundingClientRect();
+  const h = Math.min(r.width, r.height) * 0.5 || 1;
+  return { x: (e.clientX - r.left - r.width * 0.5) / h,
+           y: (e.clientY - r.top - r.height * 0.5) / h };
+}
+
+function resizeInk() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = inkCanvas.clientWidth || window.innerWidth;
+  const h = inkCanvas.clientHeight || window.innerHeight;
+  inkW = Math.max(1, Math.round(w * dpr));
+  inkH = Math.max(1, Math.round(h * dpr));
+  if (inkCanvas.width !== inkW || inkCanvas.height !== inkH) {
+    inkCanvas.width = inkW; inkCanvas.height = inkH;
+  }
+  ictx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  inkOx = w * 0.5; inkOy = h * 0.5;
+  inkR = Math.min(w, h) * 0.5;
+  drawInk();
+}
+
+function drawInk() {
+  ictx.clearRect(0, 0, inkW, inkH);
+  if (!ink.mode && !ink.fired) return;
+
+  // ---- 参考环：让"半径"有刻度，墨迹的 ρ 才有参照 ----
+  ictx.save();
+  ictx.setLineDash([2, 6]);
+  ictx.lineWidth = 1;
+  ictx.strokeStyle = 'rgba(127,178,255,.16)';
+  for (const rr of [0.34, 0.67, 1.0]) {
+    ictx.beginPath();
+    ictx.arc(inkOx, inkOy, rr * inkR, 0, Math.PI * 2);
+    ictx.stroke();
+  }
+  ictx.beginPath();
+  ictx.moveTo(inkOx - inkR, inkOy); ictx.lineTo(inkOx + inkR, inkOy);
+  ictx.moveTo(inkOx, inkOy - inkR);  ictx.lineTo(inkOx, inkOy + inkR);
+  ictx.stroke();
+  ictx.restore();
+
+  // ---- 墨迹 ----
+  const warm = ink.fired;
+  ictx.lineCap = 'round';
+  ictx.lineJoin = 'round';
+  ictx.lineWidth = 2.2;
+  ictx.strokeStyle = warm ? 'rgba(255,186,110,.92)' : 'rgba(152,226,255,.95)';
+  ictx.shadowColor = warm ? 'rgba(255,150,60,.85)' : 'rgba(110,200,255,.85)';
+  ictx.shadowBlur = warm ? 14 : 12;
+
+  for (const s of ink.strokes) {
+    if (s.pts.length < 2) continue;
+    ictx.beginPath();
+    ictx.moveTo(inkToPx(s.pts[0].x), inkToPy(s.pts[0].y));
+    for (let i = 1; i < s.pts.length; i++) {
+      ictx.lineTo(inkToPx(s.pts[i].x), inkToPy(s.pts[i].y));
+    }
+    ictx.stroke();
+  }
+  ictx.shadowBlur = 0;
+
+  // ---- 质心标记（测量出来的原点） ----
+  const M = ink.lastMeasure;
+  if (M && ink.fired) {
+    ictx.strokeStyle = 'rgba(255,214,150,.85)';
+    ictx.lineWidth = 1.2;
+    const cx = inkToPx(M.cx), cy = inkToPy(M.cy), k = 5;
+    ictx.beginPath();
+    ictx.moveTo(cx - k, cy); ictx.lineTo(cx + k, cy);
+    ictx.moveTo(cx, cy - k);  ictx.lineTo(cx, cy + k);
+    ictx.stroke();
+    ictx.beginPath();
+    ictx.arc(cx, cy, k + 2.5, 0, Math.PI * 2);
+    ictx.stroke();
+  }
+}
+
+/* ---- 等弧长重采样 ----
+   指针采样的密度随手速变化，直接拿它算转角，会把"鼠标抖"当成曲率。
+   先按固定弧长重采样，曲率才是路径本身的性质。 */
+function resampleStroke(ps, step) {
+  const out = [{ x: ps[0].x, y: ps[0].y }];
+  let px = ps[0].x, py = ps[0].y;
+  for (let i = 1; i < ps.length; i++) {
+    const bx = ps[i].x, by = ps[i].y;
+    const seg = Math.hypot(bx - px, by - py);
+    if (seg < 1e-9) continue;
+    const ux = (bx - px) / seg, uy = (by - py) / seg;
+    let rem = seg;
+    while (rem >= step) {
+      px += ux * step; py += uy * step;
+      out.push({ x: px, y: py });
+      rem -= step;
+    }
+  }
+  const last = ps[ps.length - 1];
+  if (Math.hypot(last.x - px, last.y - py) > step * 0.30) out.push({ x: last.x, y: last.y });
+  return out;
+}
+
+/* ---- 测量 ----
+   全部按弧长加权。每一项都能追到 theory 的一个量，且"关掉时逐位不变"：
+   没有墨迹就没有测量，没有测量就不改参数。 */
+function measureInk(strokes) {
+  const pts = [];
+  const rs = [];          // 重采样后的笔画，供曲率用
+  let arc = 0, strokeCount = 0;
+
+  for (const st of strokes) {
+    const raw = st.pts;
+    if (!raw || raw.length < 2) continue;
+    strokeCount++;
+    // 墨量用原始采样算（重采样会改点数，弧长不能跟着变）
+    for (let i = 1; i < raw.length; i++) {
+      arc += Math.hypot(raw[i].x - raw[i - 1].x, raw[i].y - raw[i - 1].y);
+    }
+    const rsmp = resampleStroke(raw, 0.022);
+    if (rsmp.length < 2) continue;
+    rs.push(rsmp);
+    // 等弧长 ⇒ 等权
+    for (const p of rsmp) pts.push({ x: p.x, y: p.y, w: 1 });
+  }
+  if (pts.length < 6 || arc < 0.04) return null;
+
+  // ---- 1. 质心：弧长加权。这是场的原点（ManaUnity 里是发射体质量重心） ----
+  let W = 0, cx = 0, cy = 0;
+  for (const p of pts) { W += p.w; cx += p.w * p.x; cy += p.w * p.y; }
+  cx /= W; cy /= W;
+
+  // ---- 2. 相对坐标 / 极坐标 / 二阶矩 ----
+  let mxx = 0, mxy = 0, myy = 0, rSum = 0, r2Sum = 0;
+  for (const p of pts) {
+    const dx = p.x - cx, dy = p.y - cy;
+    const r = Math.hypot(dx, dy);
+    p.dx = dx; p.dy = dy; p.r = r;
+    p.th = Math.atan2(dy, dx);
+    mxx += p.w * dx * dx;
+    mxy += p.w * dx * dy;
+    myy += p.w * dy * dy;
+    rSum += p.w * r;
+    r2Sum += p.w * r * r;
+  }
+  mxx /= W; mxy /= W; myy /= W;
+  const rMean = rSum / W;
+  const rStd = Math.sqrt(Math.max(0, r2Sum / W - rMean * rMean));
+
+  // ---- 3. 协方差 → 各向异性 + 主轴角（RA/RP） ----
+  const tr = mxx + myy;
+  const det = mxx * myy - mxy * mxy;
+  const disc = Math.max(0, tr * tr * 0.25 - det);
+  const l1 = tr * 0.5 + Math.sqrt(disc);
+  const l2 = Math.max(1e-9, tr * 0.5 - Math.sqrt(disc));
+  const anisoRaw = Math.sqrt(l1 / l2);
+  const axisRaw = 0.5 * Math.atan2(2 * mxy, mxx - myy);
+
+  // ---- 4. 角向谱：A_m e^{iP_m} = Σ w·r·e^{−imθ} / Σ w·r ----
+  // 均匀圆 ⇒ 除 m=0 外全为 0（轴对称）；m 瓣 ⇒ A_m 独大。这就是"谱"。
+  const AH = new Float32Array(9), PH = new Float32Array(9);
+  const rn = Math.max(1e-9, rSum);
+  for (let m = 1; m <= 8; m++) {
+    let re = 0, im = 0;
+    for (const p of pts) {
+      const ph = m * p.th;
+      re += p.w * p.r * Math.cos(ph);
+      im -= p.w * p.r * Math.sin(ph);
+    }
+    AH[m] = Math.hypot(re, im) / rn;
+    PH[m] = Math.atan2(im, re);
+  }
+  let bestM = 0, bestA = 0;
+  for (let m = 1; m <= 8; m++) if (AH[m] > bestA) { bestA = AH[m]; bestM = m; }
+
+  // ---- 5. 闭合：端点间距为主判据，Aim 为辅助读数 ----
+  // 直线过质心时 Aim 也≈0（正反抵消），所以不能只用 Aim —— 那会把直线误判成环。
+  let gapMin = 9;
+  for (const ps of rs) {
+    if (ps.length < 3) continue;
+    const g = Math.hypot(ps[ps.length - 1].x - ps[0].x,
+                         ps[ps.length - 1].y - ps[0].y);
+    gapMin = Math.min(gapMin, g / Math.max(1e-6, rMean));
+  }
+  let ax = 0, ay = 0;
+  for (const p of pts) if (p.r > 1e-6) { ax += p.w * p.dx / p.r; ay += p.w * p.dy / p.r; }
+  const aim = Math.hypot(ax, ay) / W;
+  const closed = gapMin < 0.30 && aim < 0.42;
+
+  // ---- 6. 覆盖 / 空心：中心区 24 扇区里有多少被墨迹碰到 ----
+  const rIn = 0.32 * rMean;
+  const sec = new Uint8Array(24);
+  let innerN = 0;
+  for (const p of pts) {
+    if (p.r >= rIn) continue;
+    innerN++;
+    let k = Math.floor((p.th + Math.PI) / (2 * Math.PI) * 24);
+    sec[((k % 24) + 24) % 24] = 1;
+  }
+  let cov = 0;
+  for (let i = 0; i < 24; i++) cov += sec[i];
+  const fillCov = cov / 24;
+  const hollow = closed && fillCov < 0.24 && innerN >= 0;
+
+  // ---- 7. 曲率 + 手性：相邻段的**切线转角**，不是绕质心的角 ----
+  // 用绕质心的角，会把"直线穿过原点"那 180° 翻转算成巨大曲率（实测 β=6.28），
+  // 那是坐标系的假象，不是笔在转。切线转角只认笔自己的方向变化。
+  let turnAbs = 0, turnSign = 0, pathLen = 0;
+  for (const ps of rs) {
+    for (let i = 1; i < ps.length - 1; i++) {
+      const ax = ps[i].x - ps[i - 1].x, ay = ps[i].y - ps[i - 1].y;
+      const bx = ps[i + 1].x - ps[i].x, by = ps[i + 1].y - ps[i].y;
+      const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+      if (la < 1e-7 || lb < 1e-7) continue;
+      const d = Math.atan2(ax * by - ay * bx, ax * bx + ay * by);
+      turnAbs += Math.abs(d);
+      turnSign += d;
+      pathLen += (la + lb) * 0.5;
+    }
+  }
+  const curv = pathLen > 1e-6 ? turnAbs / pathLen : 0;
+  const chir = turnSign >= 0 ? 1 : -1;
+
+  // ---- 8. 映射到参数（每一项都写清为什么是这个系数） ----
+  // 阈值 0.18 只用来区分「有结构 / 没结构」，不挑阶 —— 挑阶交给整条谱。
+
+  // ---- 完整角向谱：跨过法阵边界带走的是**整条谱**，不是一个 m（§7.5）----
+  // 旧版只把 argmax A_m 传进 shader，等于把谱降采样成一个数。装不下的时候
+  // （螺旋的谱是连续衰减的，没有主导峰）就只能开特例替它决定 m=2 ——
+  // `isSpiral ? 2 : 0` 就是这么来的。把 8 阶全传进去，那条特例自然消失。
+  // 8 阶是 §23 的上限，也是噪声的上限：再高的阶在体积积分里必被抹平。
+  // 谱底噪扣除（暗帧）：墨迹采样有限，任何墨迹的谱都有一个非零底 ——
+  // 离散点采样 + 有限圈数的泄漏。直接把它当信号渲染，圆环会长出 8 道波纹
+  // （实测 ang 1.17↔0.93），螺旋会长出两个假瓣（A₂=0.10 里有一半是泄漏）。
+  // 底 = 各阶幅度的**中位数**：假设最多一半的阶携带真结构，8 阶里通常只有 1–2 阶。
+  // 圆环扣完 A 全为 0 ⇒ 场是**精确**的轴对称，这是可验证的金标。
+  const sorted = Array.from(AH.slice(1)).sort((p, q) => p - q);
+  const floorA = 0.5 * (sorted[3] + sorted[4]);
+  // 谱的两个读数，先算 —— 后面三处衰减都要用它们。
+  //   conc = max A² / Σ A²：1 = 离散峰（有瓣），低 = 连续谱
+  //   cont = 有能量、但摊在很多阶上。环/盘的 eRaw≈0（轴对称）→ 0；三瓣 0.06；螺旋 0.55。
+  //   这条量取代了 isSpiral 原来那三处专属响应（m=2 / twist=5 / grain=.82）。
+  let eRaw = 0;
+  for (let m = 1; m <= 8; m++) eRaw += AH[m] * AH[m];
+  const conc = eRaw > 1e-9 ? (bestA * bestA) / eRaw : 0;
+  const cont = (1 - conc) * sm01(eRaw / 0.02);
+
+  const GAIN = 1.70;   // 唯一手写系数：谱的可见性增益，对所有 m 一视同仁
+  const SA = new Float32Array(9), SC = new Float32Array(9), SS = new Float32Array(9);
+  // 各向异性去重：椭圆的柱谐展开只有**偶阶**（A₂、A₄、A₆…），而线性压扁已经
+  // 把椭圆精确表达了。再叠一次偶阶，圆就长出假的「四瓣」—— 同一个几何量
+  // 不该走两条通道。所以 aniso 强时按比例扣掉所有偶阶，不只 m=2。
+  // 原来这里是 `anisoRaw > 1.30 && bestM === 2` 的硬开关，改成连续衰减。
+  const anisoW = 1 - sm01((anisoRaw - 1.15) / 0.30);
+  // 连续谱没有可分辨的离散峰：把残余的峰渲染出来，等于把测量的泄漏当成结构。
+  // 所以谱越连续，角向调制越淡 —— 形状交给 twist（沿半径拧的噪声）与 grain。
+  // 旧版这里就是 `isSpiral ? 2 : 0` 那条特例；现在它是连续量，不点名。
+  const peakFade = 1 - sm01((cont - 0.40) / 0.35);
+  let energy = 0;
+  for (let m = 1; m <= 8; m++) {
+    const a = Math.max(0, AH[m] - floorA) * (m % 2 === 0 ? anisoW : 1) * peakFade;
+    SA[m] = a * GAIN;
+    // 相位取负：shader 用 cos(mθ − m·spin + P_m)，而测的是 Σ w r e^{−imθ} 的 arg。
+    // cos/sin 在 JS 里先算好，shader 就只剩乘加 —— 8 阶不必 8 次三角函数。
+    SC[m] = Math.cos(-PH[m]);
+    SS[m] = Math.sin(-PH[m]);
+    energy += SA[m] * SA[m];
+  }
+  // 平方会让均值涨到 1 + ½ΣA²。除以它，无瓣的场和满瓣的场落在同一亮度尺度。
+  // 旧版这里是「m=0 乘 1、有瓣乘 0.62」的硬开关 —— 0.62 是常数，
+  // 现在它是 1/(1+½ΣA²)，由谱自己算出来。
+  const norm = 1 / (1 + 0.5 * energy);
+  // 场读的谱（扣过底噪/偶阶/连续性）才是「有没有结构」的依据。
+  // 读数面板报的是原始 A_m，映射用的是 SA —— 两者不能混，否则 heat 会为
+  // 一个场里根本没渲染出来的峰算一次「反应」。
+  let peakA = 0, peakM = 0;
+  for (let m = 1; m <= 8; m++) if (SA[m] > peakA) { peakA = SA[m]; peakM = m; }
+  const specPeak = peakA / GAIN;         // 回到和 A_m 同量纲
+  const hasStruct = specPeak >= 0.18;    // 与原来 hasLobes 同一阈值
+  // ---- 反应剧烈程度 → Heat ----
+  // Heat 原来是预设里手写的材质值（环 0.55 / 盘 0.95 / 法阵 0.12…）。
+  // 那六个数字是六次艺术判断，不是六个测量结果。这里把它换成四个可测量的合成：
+  //   stress —— 单位弧长的转向率：笔在"拧"介质，拧得越急应力越大
+  //   struct —— 瓣幅：能量有没有结构。均匀涂抹（无瓣）不算"反应"，只是铺开
+  //   charge —— 填充度：实心 = 大量反应物堆在一起（只认 fill>0.45，薄薄一层不算）
+  //   loop   —— 闭合：回路能自持；开放轨迹把能量漏出去
+  //   dilute —— 笔数摊薄：一笔画成是一记爆发，一笔一笔描出来的是仪式
+  const stress = clamp(curv / 2.6, 0, 1);
+  const struct = hasStruct ? clamp(specPeak / 0.40, 0, 1) : 0;
+  const charge = clamp((fillCov - 0.45) * 2, 0, 1);
+  // 浓度项的上限（0.68）比应力项（0.62）高一点：满浓度就是满反应，
+  // 而应力再大也只是"在拧"，拧不出反应物来。
+  const burst  = 0.62 * stress * (0.35 + 0.65 * struct) + 0.68 * charge;
+  const loop   = closed ? 0.28 : 0;
+  const dilute = 1 + 0.22 * (strokeCount - 1);
+
+  // ---- Bond：决定时间轴的形状（v8.4）----
+  // 有键就憋住（长得慢、活得久），无键就炸开（瞬间长满、很快散）。
+  // 三个可测来源，都是"能量停下来"的地方：
+  //   闭合 —— 首尾相接，一根连续的键
+  //   瓣   —— 每个尖角是一个节点
+  //   多笔 —— 笔画交叉处是键
+  const bond = clamp(
+    0.15
+    + 0.40 * (closed ? 1 : 0)
+    + 0.25 * (hasStruct ? clamp(peakM / 4, 0, 1) : 0)
+    + 0.12 * clamp((strokeCount - 1) / 2, 0, 1), 0, 1);
+
+  const M = {
+    // 读数
+    strokeCount, arc, cx, cy, rMean, rStd,
+    anisoRaw, axisRaw, aim, gap: gapMin, fillCov, curv, chir, closed, hollow,
+    AH, PH, bestM, bestA, specPeak, peakM, hasStruct,
+    stress, struct, charge, burst, loop, dilute, bond,
+
+    // → 参数
+    shells: clamp(strokeCount, 1, 3),
+    // 让"画多大，场就多大"：墨迹归一化半径 1 = 屏幕短边一半。
+    // 系数取 1.05 而不是 1.22 —— 1.22 时法阵（rMean 0.79）的 ρ0 到 0.96，
+    // 加上壳间距直接顶出包围球被裁。宁可场比墨迹略小，也不要缺一块。
+    rho0:   clamp(rMean * 1.05, 0.15, 0.80),
+    // 径向离散度 → 壳间距；圆（rStd≈0）也要有一点层次，所以有 0.10 的底
+    spread: clamp(0.10 + rStd * 0.85, 0.10, 0.40),
+    // 壳厚：**常量，不测量**。
+    // 墨迹采集里没有笔宽/压力信息，从 rStd 推出来的"壳厚"是编的：
+    // 它把"三圈半径差得大"误读成"壳很厚"，法阵因此糊成一朵花。
+    // 测不出来的量就该是常量 —— 这正是把 width 滑杆一起删掉的理由。
+    width:  0.052,
+    // 压扁：不由墨迹的"形状"决定，而由"墨迹是装置还是轨迹"决定。
+    // 闭合 / 填满的墨迹是一个**平面装置**（法阵画在地上），场沿平面铺开 ⇒ 压扁；
+    // 一道开放挥洒是**轨迹**，场在空间里立起来 ⇒ 不压。
+    squash: (closed || fillCov > 0.55)
+              ? clamp(1.55 + rMean * 0.75, 1.55, 2.20)
+              : 1.0,
+    // Fill 是几何判据，不是光加权（theory：远端在光里是黑的，光加权会误判）
+    fill:   clamp(fillCov * 1.15, 0, 1),
+    // 只有"闭合 + 空心 + 无瓣"才挖洞。三瓣虽然闭合，挖了会散
+    hole:   (hollow && !hasStruct) ? clamp(rMean * 0.88, 0.10, 0.72) : 0,
+    orderM: bestM,                 // 只作读数：场不再只用一个 m
+    specA: SA, specC: SC, specS: SS, norm,
+    conc, cont, anisoW,
+    // 扭转：旋向是连续谱的事 —— 一个离散峰没有"旋"可言（三瓣就是三瓣）。
+    // 旧版写 `isSpiral ? chir*5.0 : 0`，等于点名；现在由 cont 连续给出，
+    // 三瓣 cont≈0.06 → β≈0.4（几乎为零），螺旋 cont≈0.55 → β≈3.6。
+    twist:  chir * 6.5 * cont,
+    // 自旋的**符号**来自手性（测得出），幅值只是时间尺度。
+    // 幅值范围要按「看得见的转速」定，不是按 m 定：改成刚体旋转后，
+    // 图案的实际角速度就是 spin（旧版是 spin/m，m=8 几乎不动）。
+    // 0.08..0.36 rad/s ≈ 5..20°/s —— 看得见在转，又不至于眼晕。
+    spin:   chir * clamp(0.10 + curv * 0.10, 0.08, 0.36),
+    aniso:  clamp(anisoRaw, 1.0, 1.9),
+    axis:   anisoRaw > 1.12 ? axisRaw : 0,
+    // 墨量只做**微调**：光学密度主要是成像参数（和 Heat/Grain 一样），
+    // 让弧长把它推到 4.5 会让所有墨迹一起闷掉 —— 那是成像问题，不是形状问题。
+    // 1.35 的底是对着"ang 归一化到 1"之后重新量的：之前 0.62 的角向系数
+    // 让无瓣的壳暗了三倍，把 density 往上推去补偿，一修 ang 就过曝了。
+    density: clamp(0.85 + arc * 0.10, 0.85, 2.20),
+    // 颗粒：径向分布越散，笔触越潦草 ⇒ 越该撕成缕；谱越连续，结构越不成形 ⇒ 越弥散。
+    // 圆的 rStd≈0、cont=0，出来的是光滑环；螺旋 rStd 中等但 cont 高，才有丝。
+    // 旧版这里是 `isSpiral ? 0.82 : ...` —— 点名给值，现在由 cont 给。
+    grain:   clamp(0.15 + rStd * 1.70 + 0.55 * cont, 0.15, 0.90),
+    core:   closed ? 0.05 : clamp(0.10 + 0.30 * (1 - fillCov), 0, 0.42),
+    // 热不是材质参数，是反应的读数（见上面 stress/struct/charge 的推导）
+    heat:   clamp((burst + loop) / dilute, 0, 1),
+    // 时间轴的两个量也只从 Bond 来。写在这里而不是 ignite 里，
+    // 是为了让"读数面板显示的"和"场上跑的"永远同源。
+    sigma:  1.2 + 4.0 * (1 - bond),
+    life:   1.2 + 2.4 * bond
+  };
+  return M;
+}
+
+/* ---- 读数面板：测到的 / 没测到的，分开写 ---- */
+function renderInkRead(M) {
+  const el = document.getElementById('inkRead');
+  if (!M) {
+    el.innerHTML = '<span class="miss">画一笔，然后点火。<br>' +
+      '法阵 = 测量 + 点火；墨迹跨不过边界，<br>只有谱能过去。</span>';
+    return;
+  }
+  const deg = r => (r * 180 / Math.PI).toFixed(0) + '°';
+  const sign = v => (v >= 0 ? '+' : '') + v.toFixed(2);
+  el.innerHTML =
+    '<b>' + M.strokeCount + '</b> 笔 &nbsp; 弧长 <b>' + M.arc.toFixed(2) + '</b>' +
+    ' &nbsp; ρ <b>' + M.rMean.toFixed(2) + '</b> ± ' + M.rStd.toFixed(2) + '<br>' +
+    '<hr>' +
+    '谱 ' + topSpec(M.AH) + '<br>' +
+    '集中 <b>' + M.conc.toFixed(2) + '</b>' +
+    (M.cont > 0.25 ? ' &nbsp; <span class="hit">连续谱</span>' : '') +
+    ' &nbsp; 连续 <b>' + M.cont.toFixed(2) + '</b>' +
+    (M.anisoW < 0.5 ? '<br><span class="miss">偶阶由各向异性承担，不重复计</span>' : '') + '<br>' +
+    '闭合 ' + (M.closed ? '<span class="hit">✓</span>' : '<span class="miss">✗</span>') +
+    ' &nbsp; Aim ' + M.aim.toFixed(2) + ' &nbsp; 缺口 ' + M.gap.toFixed(2) + '<br>' +
+    '手性 ' + (M.chir > 0 ? '↺' : '↻') + ' &nbsp; 曲率 <b>' + M.curv.toFixed(2) + '</b>' +
+    ' &nbsp; → β ' + sign(M.twist) + '<br>' +
+    '各向异性 <b>' + M.anisoRaw.toFixed(2) + '</b>' +
+    (M.anisoRaw > 1.12 ? ' &nbsp; 轴 ' + deg(M.axisRaw) : '') + '<br>' +
+    '覆盖 <b>' + M.fillCov.toFixed(2) + '</b>' +
+    (M.hollow ? ' &nbsp; <span class="hit">空心</span>' : '') + '<br>' +
+    '<hr>' +
+    '热 <b>' + M.heat.toFixed(2) + '</b> &nbsp;' +
+    '<span class="miss">应力 ' + M.stress.toFixed(2) +
+    ' · 结构 ' + M.struct.toFixed(2) +
+    ' · 浓度 ' + M.charge.toFixed(2) + '</span><br>' +
+    '<span class="miss">+ 回路 ' + M.loop.toFixed(2) +
+    ' ÷ 笔数 ' + M.dilute.toFixed(2) + '</span><br>' +
+    '键 <b>' + M.bond.toFixed(2) + '</b> &nbsp;' +
+    '<span class="miss">生长 ' + M.sigma.toFixed(1) +
+    '/s · 寿命 ' + M.life.toFixed(1) + 's</span><br>' +
+    '<span class="miss">未测：极向阶 n（需 3D 分布）· 曝光 / 辉光（镜头）</span>';
+}
+
+/* ---- 点火：把谱写进参数 ---- */
+function ignite() {
+  const M = measureInk(ink.strokes);
+  if (!M) return;
+
+  P.shells  = M.shells;
+  P.rho0    = M.rho0;
+  P.spread  = M.spread;
+  P.width   = M.width;
+  P.squash  = M.squash;
+  P.fill    = M.fill;
+  P.hole    = M.hole;
+  // 整条谱一起过边界（§7.5）。不是"选一个 m"，是"把 8 阶都带上"。
+  P.specA.set(M.specA);
+  P.specC.set(M.specC);
+  P.specS.set(M.specS);
+  P.norm   = M.norm;
+  P.conc   = M.conc;
+  P.cont   = M.cont;
+  P.twist  = M.twist;
+  P.spin    = M.spin;
+  P.aniso   = M.aniso;
+  P.axis    = M.axis;
+  P.density = M.density;
+  P.grain   = M.grain;
+  P.core    = M.core;
+  P.heat    = M.heat;
+
+  // 时间轴也从这一笔墨迹长出来。σ 与 Life 都只依赖 Bond，
+  // 所以"同一笔墨迹只能有一种节奏"，和"只能有一种温度"是同一条纪律。
+  spell.bond  = M.bond;
+  spell.sigma = M.sigma;
+  spell.life  = M.life;
+  spell.t0    = t;
+
+  ink.fired = true;
+  ink.lastMeasure = M;
+  ink.mode = false;
+  document.body.classList.remove('inking');
+  document.getElementById('inkDraw').textContent = '画墨迹';
+
+  // 墨迹淡出：能看见"它转化成了场"，但不会永远压在场上
+  document.body.classList.add('inked');
+  clearTimeout(ink.fadeTimer);
+  ink.fadeTimer = setTimeout(() => {
+    document.body.classList.remove('inked');
+    ink.strokes.length = 0;
+    ink.fired = false;
+    ink.cur = null;
+    updateInkButtons();
+  }, 2300);
+
+  const st = document.getElementById('inkState');
+  st.textContent = '已点火';
+  st.classList.add('on');
+
+  renderInkRead(M);
+  syncUI();
+  markPreset(null);
+
+  // 点火后抬起视角：法阵是俯视画的，魔法要立起来才看得见。
+  // 但闭合墨迹（环/盘）压扁后从平视看就是一个实心盘 —— 中心是壳的内侧，
+  // 不是洞。所以闭合的给俯视，开放的（螺旋/挥洒）给平视。
+  cam.pitch = M.closed ? 0.86 : 0.34;
+  cam.dist = M.closed ? 3.05 : 3.25;
+  velYaw = velPitch = 0;
+  P.autoRotate = !STILL;
+  document.getElementById('autoRotate').checked = !STILL;
+
+  drawInk();
+}
+
+function setInkMode(on) {
+  ink.mode = on;
+  document.body.classList.toggle('inking', on);
+  document.getElementById('inkDraw').textContent = on ? '收起墨迹' : '画墨迹';
+
+  if (on) {
+    clearTimeout(ink.fadeTimer);
+    document.body.classList.remove('inked');
+    // 法阵画在平面上：先把相机拉到俯视，2D 墨迹才对得上地面
+    cam.pitch = 1.16; cam.dist = 3.05;
+    velYaw = velPitch = 0;
+    P.autoRotate = false;
+    document.getElementById('autoRotate').checked = false;
+    ink.fired = false;
+    document.getElementById('inkState').textContent = ink.strokes.length ? '待点火' : '未点火';
+    document.getElementById('inkState').classList.remove('on');
+    resizeInk();
+  } else {
+    drawInk();
+  }
+  updateInkButtons();
+}
+
+function updateInkButtons() {
+  const has = ink.strokes.length > 0;
+  document.getElementById('inkIgnite').disabled = !has;
+  document.getElementById('inkUndo').disabled = !has;
+  document.getElementById('inkClear').disabled = !has;
+  if (ink.mode && has) {
+    const st = document.getElementById('inkState');
+    st.textContent = '待点火';
+  }
+}
+
+/* ---- 一键试：合成墨迹 ----
+   这不是图案库 —— 它是"测量函数的输入样例"。
+   每个形状都是极坐标里一条线，点进去仍然走同一条 measureInk。 */
+function ringPts(r, n = 200) {
+  const p = [];
+  for (let i = 0; i <= n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    p.push({ x: r * Math.cos(a), y: r * Math.sin(a) });
+  }
+  return p;
+}
+function starPts(r, m, n = 240) {
+  const p = [];
+  for (let i = 0; i <= n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    const rr = r * (0.62 + 0.38 * Math.cos(m * a));
+    p.push({ x: rr * Math.cos(a), y: rr * Math.sin(a) });
+  }
+  return p;
+}
+function spiralPts(turns, rMax, n = 420) {
+  const p = [];
+  for (let i = 0; i <= n; i++) {
+    const u = i / n, a = u * turns * Math.PI * 2, rr = u * rMax;
+    p.push({ x: rr * Math.cos(a), y: rr * Math.sin(a) });
+  }
+  return p;
+}
+function ellPts(a, b, n = 240) {
+  const p = [];
+  for (let i = 0; i <= n; i++) {
+    const t = (i / n) * Math.PI * 2;
+    p.push({ x: a * Math.cos(t), y: b * Math.sin(t) });
+  }
+  return p;
+}
+// 实心盘：一圈圈螺旋填满。fill 判据靠的是"中心 24 扇区被覆盖"，
+// 所以必须真的填进去，不能只画外圈。
+function discPts(R, n = 900) {
+  const p = [];
+  for (let i = 0; i <= n; i++) {
+    const u = i / n, rr = u * R, a = u * 14 * Math.PI * 2;
+    p.push({ x: rr * Math.cos(a), y: rr * Math.sin(a) });
+  }
+  return p;
+}
+// 法阵：三圈同心 + 8 条放射线。8 条射线在角向谱上就是 m=8 ——
+// 不是"画一个八角星图案"，是"画出会产生 8 阶谱的墨迹"。
+function sigilPts() {
+  const out = [
+    { pts: ringPts(0.78) },
+    { pts: ringPts(0.54) },
+    { pts: ringPts(0.30) }
+  ];
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * Math.PI * 2;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const p = [];
+    for (let i = 0; i <= 24; i++) {
+      const r = 0.30 + (0.78 - 0.30) * (i / 24);
+      p.push({ x: r * ca, y: r * sa });
+    }
+    out.push({ pts: p });
+  }
+  return out;
+}
+
+const INK_DEMOS = {
+  circle:  () => [{ pts: ringPts(0.62) }],
+  tri:     () => [{ pts: starPts(0.62, 3) }],
+  spiral:  () => [{ pts: spiralPts(2.0, 0.72) }],
+  ellipse: () => [{ pts: ellPts(0.80, 0.42) }]
+};
+
+function loadInkDemo(kind) {
+  const gen = INK_DEMOS[kind];
+  if (!gen) return;
+  clearTimeout(ink.fadeTimer);
+  document.body.classList.remove('inked');
+  ink.strokes = gen();
+  ink.fired = false;
+  if (ink.mode) setInkMode(false);
+  // 先让墨迹露一下再点火，否则看不见"画的是什么"
+  ink.mode = true;
+  document.body.classList.add('inking');
+  document.getElementById('inkDraw').textContent = '收起墨迹';
+  resizeInk();
+  drawInk();
+  setTimeout(ignite, 420);
+}
+
+document.querySelectorAll('#inkDemos button').forEach(b => {
+  b.addEventListener('click', () => loadInkDemo(b.dataset.demo));
+});
+
+/* ---- 墨迹输入 ---- */
+inkCanvas.addEventListener('pointerdown', e => {
+  if (!ink.mode) return;
+  e.preventDefault();
+  inkCanvas.setPointerCapture(e.pointerId);
+  ink.cur = { pts: [inkNorm(e)] };
+  ink.strokes.push(ink.cur);
+  ink.fired = false;
+  updateInkButtons();
+  drawInk();
+});
+
+inkCanvas.addEventListener('pointermove', e => {
+  if (!ink.mode || !ink.cur) return;
+  e.preventDefault();
+  const p = inkNorm(e);
+  const last = ink.cur.pts[ink.cur.pts.length - 1];
+  // 抽稀：0.008 ≈ 屏幕 2~3px。太密会让测量变慢，太稀会让曲率失真
+  if (Math.hypot(p.x - last.x, p.y - last.y) < 0.008) return;
+  ink.cur.pts.push(p);
+  drawInk();
+});
+
+function inkEnd(e) {
+  if (!ink.cur) return;
+  ink.cur = null;
+  try { inkCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
+  updateInkButtons();
+  drawInk();
+}
+inkCanvas.addEventListener('pointerup', inkEnd);
+inkCanvas.addEventListener('pointercancel', inkEnd);
+
+document.getElementById('inkDraw').addEventListener('click', () => setInkMode(!ink.mode));
+document.getElementById('inkIgnite').addEventListener('click', ignite);
+document.getElementById('inkUndo').addEventListener('click', () => {
+  ink.strokes.pop();
+  ink.fired = false;
+  updateInkButtons();
+  drawInk();
+});
+document.getElementById('inkClear').addEventListener('click', () => {
+  ink.strokes.length = 0;
+  ink.fired = false;
+  ink.lastMeasure = null;
+  document.getElementById('inkState').textContent = '未点火';
+  document.getElementById('inkState').classList.remove('on');
+  updateInkButtons();
+  renderInkRead(null);
+  drawInk();
+});
+
+/* ---------------- 尺寸 ---------------- */
+
+let cw = 1, ch = 1;
+
+let RENDER_SCALE = parseFloat(QS.get('scale') || '0.85');
+if (!(RENDER_SCALE > 0.2 && RENDER_SCALE <= 2)) RENDER_SCALE = 0.85;
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5) * RENDER_SCALE;
+  const nw = Math.max(1, Math.round(canvas.clientWidth * dpr));
+  const nh = Math.max(1, Math.round(canvas.clientHeight * dpr));
+  if (canvas.width !== nw || canvas.height !== nh) {
+    cw = nw; ch = nh;
+    canvas.width = cw;
+    canvas.height = ch;
+    rebuildTargets();
+  }
+  // 墨迹层跟窗口走（position:fixed inset:0），尺寸变了才重排，避免每帧清屏重绘
+  if (window.innerWidth !== lastVW || window.innerHeight !== lastVH) {
+    lastVW = window.innerWidth; lastVH = window.innerHeight;
+    resizeInk();
+  }
+}
+let lastVW = 0, lastVH = 0;
+window.addEventListener('resize', resize);
+
+/* ---------------- 每帧 ---------------- */
+
+const RHO = new Float32Array(3);
+const WID = new Float32Array(3);
+const WGT = new Float32Array([1.0, 0.78, 0.55]);
+const BASIS = new Float32Array(9);
+
+let t = 0;
+let last = performance.now();
+let frames = 0, fpsT = 0, fps = 0;
+
+/* ---------------- 时间轴 ----------------
+   ManaUnity v8.4/v8.5 的 3D 版。三个量都从墨迹测出来，不是拍脑袋的时间：
+     Bond  —— 有键就憋住：长得慢、活得久；无键就炸开：瞬间长满、很快散
+     σ     —— 生长速率，Bond 越大越慢
+     Life  —— 峰值持续时长，Bond 越大越久
+   然后 grow = 1 − e^(−σ·age) 从 0 长到 1，过 Life 后线性消散。
+   这不是"淡入淡出"：半径真的在走（shader 里 rho × growR），所以能看见壳长出来。 */
+const spell = {
+  t0: 0,        // 点火时刻
+  sigma: 2.6,   // 生长速率
+  life: 2.2,    // 峰值持续（秒）
+  fadeT: 0.75,  // 消散时长
+  bond: 0.5,
+  loop: true,
+  rest: 0.18    // 循环之间的停顿（别太长：消散完立刻重生才像呼吸，像闪烁就坏了）
+};
+let spellGrow = 1, spellFade = 1, spellAge = 1;
+
+// 单帧模式固定年龄，方便截"生长中"的图：?age=0.3
+// 不给 age 就停在**各自的峰值**（life×0.92）—— 六预设的 life 不同，
+// 没有一个共同的绝对时刻能同时让它们都在峰值，所以只能按比例停。
+const STILL_AGE = QS.get('age') !== null ? Math.max(0, parseFloat(QS.get('age'))) : null;
+
+function tickSpell(dt) {
+  spellAge = t - spell.t0;
+  if (STILL) {
+    spellAge = STILL_AGE !== null ? STILL_AGE : spell.life * 0.92;
+  } else if (spell.loop) {
+    const total = spell.life + spell.fadeT;
+    if (spellAge > total + spell.rest) {
+      spell.t0 = t;
+      spellAge = 0;
+    }
+  } else {
+    // 关掉循环 = 停在峰值。场变成"持续的"，不是"一次事件" ——
+    // 这样关循环不是"关掉动画"，而是回到加时间轴之前的那个 demo。
+    spellAge = Math.min(spellAge, spell.life);
+  }
+  spellGrow = 1 - Math.exp(-Math.max(0, spellAge) * spell.sigma);
+  spellFade = spellAge <= spell.life
+    ? 1
+    : Math.max(0, 1 - (spellAge - spell.life) / spell.fadeT);
+}
+
+function frame(now) {
+  const dt = STILL ? 0 : Math.min(0.05, (now - last) / 1000);
+  last = now;
+  t += dt;
+
+  tickSpell(dt);
+
+  resize();
+
+  if (P.autoRotate && !dragging) cam.yaw += dt * 0.22;
+
+  // 拖拽惯性
+  if (!dragging) {
+    cam.yaw += velYaw * dt * 8;
+    cam.pitch = clamp(cam.pitch + velPitch * dt * 8, -1.45, 1.45);
+    velYaw *= Math.pow(0.0025, dt);
+    velPitch *= Math.pow(0.0025, dt);
+  }
+
+  // 相机基
+  const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+  const px = cam.dist * cp * Math.sin(cam.yaw);
+  const py = cam.dist * sp;
+  const pz = cam.dist * cp * Math.cos(cam.yaw);
+
+  // 相机基：forward = -normalize(pos)，right = normalize(cross(forward, up))，up = cross(right, forward)
+  const fl = Math.hypot(px, py, pz) || 1;
+  const fx = -px / fl, fy = -py / fl, fz = -pz / fl;
+
+  const rx0 = -fz, rz0 = fx;
+  const rl = Math.hypot(rx0, rz0) || 1;
+  const rx = rx0 / rl, ry = 0, rz = rz0 / rl;
+
+  const ux = ry * fz - rz * fy;
+  const uy = rz * fx - rx * fz;
+  const uz = rx * fy - ry * fx;
+
+  BASIS[0] = rx; BASIS[1] = ry; BASIS[2] = rz;
+  BASIS[3] = ux; BASIS[4] = uy; BASIS[5] = uz;
+  BASIS[6] = fx; BASIS[7] = fy; BASIS[8] = fz;
+
+  // 壳参数
+  for (let i = 0; i < 3; i++) {
+    RHO[i] = Math.min(0.96, P.rho0 + i * P.spread);
+    WID[i] = Math.max(0.006, P.width * (1 - i * 0.14));
+  }
+
+  /* --- pass 1：场 → HDR 纹理 --- */
+  gl.bindFramebuffer(gl.FRAMEBUFFER, rtScene.fbo);
+  gl.viewport(0, 0, cw, ch);
+  gl.useProgram(progScene);
+
+  gl.uniform2f(U.uRes, cw, ch);
+  gl.uniform1f(U.uTime, t);
+  gl.uniform3f(U.uCamPos, px, py, pz);
+  gl.uniformMatrix3fv(U.uCamBasis, false, BASIS);
+  gl.uniform1f(U.uTanHalfFov, Math.tan(0.5 * 45 * Math.PI / 180));
+
+  gl.uniform1i(U.uShells, P.shells | 0);
+  gl.uniform1fv(U.uRho, RHO);
+  gl.uniform1fv(U.uWidth, WID);
+  gl.uniform1fv(U.uWeight, WGT);
+  gl.uniform1f(U.uFill, P.fill);
+  gl.uniform1fv(U.uSA, P.specA);
+  gl.uniform1fv(U.uSC, P.specC);
+  gl.uniform1fv(U.uSS, P.specS);
+  gl.uniform1f(U.uNorm, P.norm);
+  gl.uniform1f(U.uTwist, P.twist);
+  gl.uniform1f(U.uSpin, P.spin);
+  gl.uniform1f(U.uSquash, P.squash);
+  gl.uniform1f(U.uHeat, P.heat);
+  gl.uniform1f(U.uGrain, P.grain);
+  gl.uniform1f(U.uCore, P.core);
+  gl.uniform1f(U.uHole, P.hole);
+  gl.uniform1f(U.uAniso, P.aniso);
+  gl.uniform1f(U.uAxis, P.axis);
+  gl.uniform1f(U.uDensity, P.density);
+  gl.uniform1f(U.uExposure, P.exposure);
+  gl.uniform3f(U.uLight, 0.46, 0.78, 0.42);
+  gl.uniform1f(U.uGrow, spellGrow);
+  gl.uniform1f(U.uFade, spellFade);
+  gl.uniform1i(U.uSteps, Math.min(160, P.steps | 0));
+
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  /* --- pass 2：亮部提取 + 横向模糊（1/4 分辨率） --- */
+  gl.useProgram(progBlur);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, rtA.fbo);
+  gl.viewport(0, 0, bw, bh);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, rtScene.tex);
+  gl.uniform1i(UB.uTex, 0);
+  gl.uniform2f(UB.uTexel, 1 / bw, 0);
+  gl.uniform1f(UB.uBright, 1);
+  gl.uniform1f(UB.uThresh, 0.35);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  /* --- pass 3：纵向模糊 --- */
+  gl.bindFramebuffer(gl.FRAMEBUFFER, rtB.fbo);
+  gl.bindTexture(gl.TEXTURE_2D, rtA.tex);
+  gl.uniform2f(UB.uTexel, 0, 1 / bh);
+  gl.uniform1f(UB.uBright, 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  /* --- pass 4：合成到屏幕 --- */
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, cw, ch);
+  gl.useProgram(progComp);
+
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, rtScene.tex);
+  gl.uniform1i(UC.uScene, 0);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, rtB.tex);
+  gl.uniform1i(UC.uBloom, 1);
+
+  gl.uniform2f(UC.uRes, cw, ch);
+  gl.uniform1f(UC.uBloomAmt, P.bloom);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  // FPS（单帧模式下 dt=0，永远攒不到 0.5s，所以首帧强制刷一次，否则截图里读数是空的）
+  frames++; fpsT += dt;
+  if (fpsT >= 0.5 || frames === 1) {
+    fps = fpsT > 0 ? frames / fpsT : 0;
+    frames = 0; fpsT = 0;
+    const inner = Math.min(0.96, P.rho0 + (P.shells - 1) * P.spread);
+    hud.innerHTML =
+      '<b>' + (STILL ? '—' : fps.toFixed(0)) + '</b> fps &nbsp;·&nbsp; ' + cw + '×' + ch +
+      ' &nbsp;·&nbsp; ' + (P.steps | 0) + ' 步<br>' +
+      '壳 <b>' + (P.shells | 0) + '</b> &nbsp; ρ<sub>max</sub> <b>' + inner.toFixed(2) + '</b>' +
+      ' &nbsp; w <b>' + P.width.toFixed(3) + '</b><br>' +
+      // 谱：列出幅度最大的两阶。场不是"一个 m"，所以不再只报一个数。
+      '谱 <b>' + topSpec(P.specA) + '</b>' +
+      ' &nbsp; 集中 <b>' + P.conc.toFixed(2) + '</b>' +
+      ' &nbsp; Heat <span class="warm">' + P.heat.toFixed(2) + '</span>' +
+      ' &nbsp; Exp <b>' + P.exposure.toFixed(2) + '</b>' +
+      ' &nbsp; D <b>' + P.density.toFixed(2) + '</b>' +
+      ' &nbsp; Fill <b>' + P.fill.toFixed(2) + '</b><br>' +
+      // 时间轴：一眼看出"现在是生长中 / 峰值 / 消散"
+      '年龄 <b>' + spellAge.toFixed(2) + '</b>/' + (spell.life + spell.fadeT).toFixed(1) + 's' +
+      ' &nbsp; 生长 <b>' + spellGrow.toFixed(2) + '</b>' +
+      ' &nbsp; 存活 <b>' + spellFade.toFixed(2) + '</b>' +
+      ' &nbsp; 键 <span class="warm">' + spell.bond.toFixed(2) + '</span><br>' +
+      (ink.lastMeasure && ink.fired
+        ? '<span class="warm">墨迹驱动</span> · ' + ink.lastMeasure.strokeCount + ' 笔' +
+          ' &nbsp; m=' + ink.lastMeasure.bestM + ' A=' + ink.lastMeasure.bestA.toFixed(2) +
+          ' &nbsp; ' + (ink.lastMeasure.closed ? '闭合' : '开放') +
+          ' &nbsp; β=' + P.twist.toFixed(1) + ' &nbsp; 连续=' + P.cont.toFixed(2) + '<br>'
+        : '<span style="opacity:.62">拖拽旋转 · 滚轮缩放 · 空格暂停自转 · H 收起面板</span><br>');
+  }
+
+  requestAnimationFrame(frame);
+}
+
+/* ---------------- 交互 ---------------- */
+
+document.getElementById('autoRotate').addEventListener('change', e => {
+  P.autoRotate = e.target.checked;
+});
+
+document.getElementById('loopSpell').addEventListener('change', e => {
+  spell.loop = e.target.checked;
+  // 从"停在峰值"切回循环时，让这一轮从当前时刻重新开始算
+  if (spell.loop) { spell.t0 = t - Math.min(spellAge, spell.life); }
+});
+
+document.getElementById('resetView').addEventListener('click', () => {
+  cam.yaw = 0.72; cam.pitch = 0.26; cam.dist = 3.15;
+  velYaw = velPitch = 0;
+});
+
+// 随机一发 = 随机**一笔墨迹**，不是随机参数。
+// 随机参数会造出"没有任何墨迹能产生的形态"，那正是要消灭的东西。
+function randomInk() {
+  const R = () => 0.50 + Math.random() * 0.28;
+  const k = Math.random();
+  if (k < 0.20) return [{ pts: ringPts(R()) }];
+  if (k < 0.40) return [{ pts: starPts(R(), 2 + Math.floor(Math.random() * 6)) }];
+  if (k < 0.56) return [{ pts: spiralPts(1.2 + Math.random() * 2.4, R()) }];
+  if (k < 0.70) return [{ pts: ellPts(R(), R() * (0.32 + Math.random() * 0.42)) }];
+  if (k < 0.84) return [{ pts: discPts(R()) }];
+  // 多笔：几段随机圆弧，笔数 → 壳数
+  const n = 2 + Math.floor(Math.random() * 2);
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const rr = 0.24 + Math.random() * 0.52;
+    const a0 = Math.random() * Math.PI * 2;
+    const span = 0.5 + Math.random() * Math.PI * 1.6;
+    const p = [];
+    for (let j = 0; j <= 64; j++) {
+      const a = a0 + span * (j / 64);
+      p.push({ x: rr * Math.cos(a), y: rr * Math.sin(a) });
+    }
+    out.push({ pts: p });
+  }
+  return out;
+}
+
+document.getElementById('randomize').addEventListener('click', () => {
+  if (ink.mode) setInkMode(false);
+  clearTimeout(ink.fadeTimer);
+  document.body.classList.remove('inked');
+  ink.strokes = randomInk();
+  ink.fired = false;
+  ignite();
+  // 只随机成像：形态与温度都已经由这一笔墨迹决定了。
+  // 原来这里还有 P.heat = Math.random() —— 那是最后一条"绕过测量"的后门。
+  P.exposure = 1.35 + Math.random() * 0.95;
+  P.bloom = 1.25 + Math.random() * 0.55;
+  syncUI();
+  markPreset(null);
+});
+
+function togglePanelFn() {
+  const hidden = panel.classList.toggle('hidden');
+  togglePanel.classList.toggle('show', hidden);
+}
+togglePanel.addEventListener('click', togglePanelFn);
+panel.addEventListener('dblclick', e => {
+  if (e.target === panel) togglePanelFn();
+});
+
+window.addEventListener('keydown', e => {
+  if (e.key === ' ') { e.preventDefault(); P.autoRotate = !P.autoRotate; syncUI(); }
+  if (e.key === 'r' || e.key === 'R') {
+    cam.yaw = 0.72; cam.pitch = 0.26; cam.dist = 3.15;
+  }
+  if (e.key === 'h' || e.key === 'H') togglePanelFn();
+});
+
+/* ---------------- 启动 ---------------- */
+
+buildUI();
+
+// 允许用 ?p=三瓣 直接进某个预设。
+// URL 只覆盖**真正测不出的**两项（曝光/辉光）+ 步数。
+// grain / core / density / heat 都是测量结果，URL 覆盖它们同样是后门 ——
+// 和面板上已经删掉的手调滑杆是一回事。
+const qp = QS.get('p');
+applyPreset(qp && PRESETS[qp] ? qp : '涡');
+const IMAGE_KEYS = ['exposure', 'bloom', 'steps'];
+for (const k of IMAGE_KEYS) {
+  const v = QS.get(k);
+  if (v !== null && !isNaN(parseFloat(v))) P[k] = parseFloat(v);
+}
+syncUI();
+markPreset(qp && PRESETS[qp] ? qp : null);
+
+// 单帧模式固定时间，画面可复现
+if (STILL) { t = parseFloat(QS.get('t') || '2.4'); P.autoRotate = false; }
+
+// 预设路径已经在 ignite() 里把读数写进去了，别在这里擦掉 ——
+// 原来无条件 renderInkRead(null)，导致一进页面就看到"画一笔"，而场其实已经点着了。
+// 判据用 lastMeasure 而不是 fired：applyPreset 末尾会把 fired 清成 false
+// （墨迹已经转化完、不该再画出来），但测量结果还在。
+if (!ink.lastMeasure) renderInkRead(null);
+updateInkButtons();
+resize();
+resizeInk();
+
+// ?ink=circle|tri|spiral|ellipse —— 用合成墨迹直接点火，便于复现截图
+const qink = QS.get('ink');
+if (qink) loadInkDemo(qink);
+
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
