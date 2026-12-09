@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<body style="margin:0;background:#05060a;display:flex;gap:16px;padding:14px;font:11px system-ui;color:#8d9ab5">
+  <div>
+    <div style="margin-bottom:6px">390 宽 · gallery 首屏</div>
+    <iframe src="../gallery.html" width="390" height="844" style="border:1px solid #2a3550;border-radius:8px;display:block"></iframe>
+  </div>
+  <div>
+    <div style="margin-bottom:6px">390 宽 · gallery 说明区（滚到底）</div>
+    <iframe id="g2" src="../gallery.html" width="390" height="844" style="border:1px solid #2a3550;border-radius:8px;display:block"></iframe>
+  </div>
+  <script>
+    document.getElementById('g2').addEventListener('load', () => {
+      try { const w = document.getElementById('g2').contentWindow; w.scrollTo(0, w.document.body.scrollHeight); } catch(e) {}
+    });
+  </script>
+</body>

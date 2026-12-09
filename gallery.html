@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Mana · 3D Field — 总览</title>
 <style>
   :root {
@@ -83,6 +83,21 @@
   }
   .note .row { display: flex; gap: 10px; padding: 3px 0; }
   .note .k { flex: 0 0 116px; color: var(--text); }
+
+  /* 手机：单列、缩小留白、说明行的"标签 | 内容"改成上下两段 —— 
+     390px 宽塞不下 116px 的标签加一整段中文 */
+  @media (max-width: 640px) {
+    body { padding: 24px 16px calc(40px + env(safe-area-inset-bottom)); }
+    header { margin-bottom: 20px; }
+    h1 { font-size: 17px; letter-spacing: .13em; }
+    .sub { font-size: 12.5px; }
+    h2 { margin: 28px auto 12px; }
+    .grid { gap: 12px; grid-template-columns: 1fr; }
+    figure:hover { transform: none; }
+    .note { padding: 14px; font-size: 11.5px; line-height: 1.85; }
+    .note .row { display: block; padding: 7px 0; }
+    .note .k { display: block; flex: none; margin-bottom: 3px; }
+  }
 </style>
 </head>
 <body>
@@ -248,6 +263,11 @@
     URL 可带 <code>?p=环|盘|三瓣|涡|椭圆|法阵</code>、<code>?still=1</code>、<code>?scale=0.7</code>、
     <code>?age=0.3</code>（停在生长中的某一刻）；
     只允许覆盖<b>真正测不出的</b>参数（exposure/bloom/steps），形态、温度、时间轴都会被忽略。</span></div>
+  <div class="row"><span class="k">手机上</span>
+    <span>布局是<b>底部抽屉</b>（横屏自动改成右侧抽屉），首屏只留场，☰ 在右下角。
+    抽屉可以往下拖关闭，打开时画布整体上推 13% —— 场不会躲在抽屉后面。
+    手势：<b>单指旋转 · 双指缩放 · 双击复位</b>；控件按 38–46px 的触摸尺寸重排。
+    渲染预算也不同：<b>56 步 / 缩放 0.60 / dpr 上限 1.25</b>，并且会在连续掉到 26fps 以下时自动再降一档（下限 0.42）。</span></div>
 </div>
 
 </body>

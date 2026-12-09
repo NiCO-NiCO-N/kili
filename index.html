@@ -14,19 +14,26 @@
     --accent: #7fb2ff;
     --accent-warm: #ffb066;
   }
-  * { box-sizing: border-box; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body {
     margin: 0; padding: 0; height: 100%; overflow: hidden;
+    /* 移动端下拉刷新会打断拖拽：直接禁掉滚动链 */
+    overscroll-behavior: none;
     background: var(--ink); color: var(--text);
     font: 13px/1.5 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
+    -webkit-text-size-adjust: 100%;
   }
-  #gl { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: grab; }
+  /* 100dvh：手机浏览器地址栏收起/展开时 100vh 会把画布撑出屏幕，底部被裁掉 */
+  #gl { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; cursor: grab; }
   #gl.dragging { cursor: grabbing; }
 
   /* 左上角标题 */
   #title {
-    position: fixed; left: 20px; top: 18px; pointer-events: none; z-index: 4;
+    position: fixed;
+    left: max(20px, env(safe-area-inset-left));
+    top: max(18px, env(safe-area-inset-top));
+    pointer-events: none; z-index: 4;
     text-shadow: 0 2px 12px rgba(0,0,0,.8);
   }
   #title h1 {
@@ -43,24 +50,32 @@
     color: var(--accent);
   }
 
-  /* 右侧面板 */
+  /* 右侧面板（桌面）。移动端在下面的媒体查询里变成底部抽屉 —— 见 --out */
   #panel {
-    position: fixed; right: 16px; top: 16px; width: 274px;
+    --out: translateX(calc(100% + 24px));
+    position: fixed;
+    right: max(16px, env(safe-area-inset-right));
+    top: max(16px, env(safe-area-inset-top));
+    width: 274px;
     z-index: 6;
-    max-height: calc(100vh - 32px); overflow-y: auto; overscroll-behavior: contain;
+    max-height: calc(100vh - 32px);
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto; overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
     background: var(--panel); border: 1px solid var(--panel-line);
     border-radius: 12px; padding: 12px 14px 14px;
     backdrop-filter: blur(18px) saturate(140%);
     -webkit-backdrop-filter: blur(18px) saturate(140%);
     box-shadow: 0 18px 48px rgba(0,0,0,.55);
-    transition: transform .22s ease, opacity .22s ease;
+    transition: transform .24s cubic-bezier(.32,.72,0,1), opacity .24s ease;
   }
-  #panel.hidden { transform: translateX(calc(100% + 24px)); opacity: 0; pointer-events: none; }
+  #panel.hidden { transform: var(--out); opacity: 0; pointer-events: none; }
   #panel::-webkit-scrollbar { width: 6px; }
   #panel::-webkit-scrollbar-thumb { background: rgba(140,170,230,.28); border-radius: 3px; }
 
   .pgroup { margin-top: 12px; }
-  .pgroup:first-of-type { margin-top: 6px; }
+  /* 把手是面板的第一个 div，:first-of-type 不再指向第一组 —— 用相邻兄弟选 */
+  #panelGrip + .pgroup { margin-top: 6px; }
   .pgroup > h2 {
     margin: 0 0 7px; font-size: 10.5px; font-weight: 600; letter-spacing: .14em;
     text-transform: uppercase; color: var(--dim);
@@ -123,12 +138,31 @@
   }
   .toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 9px 0 0; }
   .toggle span { font-size: 12px; color: #c3cee4; }
-  .toggle input { width: 32px; height: 18px; accent-color: var(--accent); cursor: pointer; }
+  /* 开关：不用原生复选框 —— 深色面板上它是一块刺眼的白方块。
+     用 appearance:none + 径向渐变画滑块，不依赖伪元素（Firefox 对 input::after 支持不稳）。
+     整行在 <label> 里，点文字也能切换，所以点击区本来就够大。 */
+  .toggle input {
+    -webkit-appearance: none; appearance: none;
+    flex: none; width: 40px; height: 22px; margin: 0; padding: 0;
+    border-radius: 11px; border: 1px solid rgba(127,178,255,.28);
+    background-color: rgba(127,178,255,.14);
+    background-image: radial-gradient(circle 7px at 11px 11px, #8ea6c8 99%, transparent 100%);
+    background-repeat: no-repeat;
+    cursor: pointer;
+    transition: background-color .18s, border-color .18s;
+  }
+  .toggle input:checked {
+    background-color: rgba(127,178,255,.52);
+    border-color: rgba(127,178,255,.82);
+    background-image: radial-gradient(circle 7px at 29px 11px, #f2f7ff 99%, transparent 100%);
+  }
   .rowbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
 
   /* 左下角读数 */
   #hud {
-    position: fixed; left: 20px; bottom: 16px;
+    position: fixed;
+    left: max(20px, env(safe-area-inset-left));
+    bottom: max(16px, env(safe-area-inset-bottom));
     font-family: ui-monospace, "SF Mono", Consolas, monospace;
     font-size: 11px; color: var(--dim); line-height: 1.75;
     pointer-events: none; text-shadow: 0 1px 8px rgba(0,0,0,.9);
@@ -137,11 +171,14 @@
   #hud .warm { color: var(--accent-warm); }
 
   #togglePanel {
-    position: fixed; right: 16px; top: 16px; z-index: 5;
+    position: fixed;
+    right: max(16px, env(safe-area-inset-right));
+    top: max(16px, env(safe-area-inset-top));
+    z-index: 5;
     width: 34px; height: 34px; border-radius: 9px; display: none;
-    align-items: center; justify-content: center; font-size: 15px;
+    align-items: center; justify-content: center;
     color: var(--text); background: var(--panel); border: 1px solid var(--panel-line);
-    backdrop-filter: blur(14px); cursor: pointer;
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); cursor: pointer;
   }
   #togglePanel.show { display: flex; }
 
@@ -153,7 +190,7 @@
   #err code { color: #ffd9a0; }
 
   /* ---- 墨迹层：法阵画在平面上的那一层 ---- */
-  #gl { transition: opacity .28s ease; }
+  #gl { transition: opacity .28s ease, transform .26s cubic-bezier(.32,.72,0,1); }
   #ink {
     position: fixed; inset: 0; width: 100%; height: 100%;
     display: none; touch-action: none; cursor: crosshair; z-index: 3;
@@ -185,9 +222,110 @@
   }
   #inkState.on { color: var(--accent-warm); }
 
-  @media (max-width: 720px) {
-    #panel { width: calc(100vw - 32px); max-height: 52vh; }
-    #title h1 { font-size: 13px; }
+  /* 底部抽屉的把手与关闭键：桌面不存在，只在触屏/窄屏出现。
+     外观写在这里、只把 display 交给下面两个布局块 —— 竖屏抽屉与横屏侧抽屉
+     都要这个关闭键，重复一遍样式迟早会漏掉其中一处。 */
+  #panelGrip { display: none; }
+  #panelClose {
+    display: none; position: absolute; right: 6px; top: 2px;
+    width: 34px; height: 34px; align-items: center; justify-content: center;
+    font-size: 19px; line-height: 1; color: var(--dim);
+    background: none; border: 0; border-radius: 9px; cursor: pointer;
+  }
+  #panelClose:active { background: rgba(127,178,255,.14); }
+
+  /* ============ 移动端 ============
+     判据不是"屏幕小"，是"手指粗"：iPad 横屏 1024px 也走这一套。
+     布局从右侧卡片改成底部抽屉 —— 手能碰到、场还看得见上半部分。 */
+  @media (max-width: 720px), (pointer: coarse) {
+    #panel {
+      --out: translateY(calc(100% + 16px));
+      left: 0; right: 0; top: auto; bottom: 0;
+      width: auto;
+      max-height: 64vh;
+      max-height: min(64dvh, 560px);
+      border-radius: 16px 16px 0 0;
+      border-left: 0; border-right: 0; border-bottom: 0;
+      padding: 0 16px calc(16px + env(safe-area-inset-bottom));
+      box-shadow: 0 -14px 44px rgba(0,0,0,.62);
+    }
+    /* 把手吸顶：内容滚下去以后，关闭键还在 */
+    #panelGrip {
+      display: block; position: sticky; top: 0; z-index: 3;
+      height: 28px; margin: 0 -16px 6px;
+      border-radius: 16px 16px 0 0;
+      background: rgba(16,20,30,.98);
+      touch-action: none; cursor: grab;
+    }
+    #panelGrip::after {
+      content: ""; position: absolute; left: 50%; top: 9px;
+      width: 40px; height: 4px; margin-left: -20px;
+      border-radius: 2px; background: rgba(160,190,240,.34);
+    }
+    #panelClose { display: flex; }
+
+    #title h1 { font-size: 12px; letter-spacing: .13em; }
+    #title p { font-size: 10.5px; }
+    #title .badge { display: none; }
+
+    #hud {
+      left: max(14px, env(safe-area-inset-left));
+      bottom: max(14px, env(safe-area-inset-bottom));
+      font-size: 10px; line-height: 1.62;
+      max-width: calc(100vw - 84px);
+    }
+
+    /* ☰ 变成右下角的圆钮，拇指够得着 */
+    #togglePanel {
+      right: max(14px, env(safe-area-inset-right));
+      bottom: max(14px, env(safe-area-inset-bottom));
+      top: auto; width: 46px; height: 46px;
+      border-radius: 50%; font-size: 17px;
+    }
+
+    #err { padding: 24px 20px calc(24px + env(safe-area-inset-bottom)); }
+
+    /* 抽屉一开，场的中段正好被盖住。把画布整体上推 13% ——
+       底部留出的空白在抽屉后面，看不见；而物体就从"被挡住"变成"在抽屉上方"。
+       这只是取景，不是改场：画布的 CSS 位移不碰渲染分辨率。 */
+    body.sheet #gl { transform: translateY(-13dvh); }
+  }
+
+  /* 横屏手机：底部抽屉会把场压成一条缝，改回右侧抽屉（但保留触屏尺寸） */
+  @media (orientation: landscape) and (max-height: 520px) {
+    #panel {
+      --out: translateX(calc(100% + 24px));
+      left: auto; right: 0; top: 0; bottom: 0;
+      width: min(300px, 54vw); max-height: none;
+      border-radius: 12px 0 0 12px;
+      border-left: 1px solid var(--panel-line);
+      border-top: 0; border-bottom: 0;
+      padding: 10px 14px calc(14px + env(safe-area-inset-bottom));
+    }
+    /* 抽屉方向变了，但把手要留着 —— 关闭键住在把手里面，藏了把手就没有出口 */
+    #panelGrip { display: block; height: 30px; margin: 0 -14px 6px; }
+    #panelGrip::after { display: none; }
+    #panelClose { display: flex; }
+    #title .badge { display: inline-block; }
+    /* 侧抽屉不占下半屏，画布不用上推 */
+    body.sheet #gl { transform: none; }
+  }
+
+  /* 手指比鼠标粗：控件要按 38–46px 的点击区重排，滑杆的把手要能被捏住。
+     和上面同一组查询条件 —— 窄窗口也需要大控件（触屏笔记本、窗口拖窄时） */
+  @media (max-width: 720px), (pointer: coarse) {
+    .presets button, .btn { min-height: 38px; font-size: 12.5px; padding: 8px 6px; }
+    .toggle { margin-top: 12px; padding: 5px 0; }
+    .toggle span { font-size: 13px; }
+    .row label { font-size: 13px; }
+    .row .val { font-size: 12px; }
+    input[type=range] { height: 30px; }
+    input[type=range]::-webkit-slider-runnable-track { height: 5px; }
+    input[type=range]::-webkit-slider-thumb { width: 18px; height: 18px; margin-top: -6.5px; }
+    input[type=range]::-moz-range-track { height: 5px; }
+    input[type=range]::-moz-range-thumb { width: 18px; height: 18px; }
+    .hintline { font-size: 11.5px; line-height: 1.9; }
+    #inkRead { font-size: 11px; }
   }
 </style>
 </head>
@@ -201,9 +339,14 @@
   <span class="badge">WebGL2 · 手写 raymarching</span>
 </div>
 
-<button id="togglePanel" title="显示参数">☰</button>
+<button id="togglePanel" title="显示参数" aria-label="显示参数">
+  <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+    <path d="M2 4.6h14M2 9h14M2 13.4h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+  </svg>
+</button>
 
 <aside id="panel">
+  <div id="panelGrip"><button id="panelClose" title="收起面板" aria-label="收起面板">×</button></div>
   <div class="pgroup">
     <h2>墨迹 → 谱 <span id="inkState">未点火</span></h2>
     <div class="rowbtns">
@@ -290,6 +433,14 @@ const errMsg = document.getElementById('errMsg');
 // URL 参数：?p=预设 & 任意参数覆盖 & still=1 单帧
 const QS = new URLSearchParams(location.search);
 const STILL = QS.get('still') === '1';
+
+/* 触屏判定：粗指针（手机/平板）或窄窗口。
+   它只决定**预算与手势**，布局交给 CSS 媒体查询 —— 旋转屏幕时 CSS 自己会切，
+   JS 不该跟着重算一遍（否则横竖屏切换会有一帧用的是错的步数）。 */
+const COARSE = window.matchMedia('(pointer: coarse)').matches;
+const MOBILE = COARSE || window.innerWidth < 720;
+// ?dbg=1 把视口/缩放/指针类型打进 HUD —— 移动端调分辨率时只能靠这个，没有控制台
+const DBG = QS.get('dbg') === '1';
 
 function fail(msg) {
   errBox.style.display = 'grid';
@@ -820,6 +971,11 @@ const P = {
   autoRotate: true
 };
 
+// 手机上的默认预算：56 步 × 0.60 缩放。96 步在移动 GPU 上是 3 倍成本，
+// 而体积雾本来就软，降到 56 步肉眼分不出（真机跑得快时下面的 adaptPerf 也不会加回去，
+// 因为加回去会抖动 —— 宁可稳在低档）。
+if (MOBILE) P.steps = 56;
+
 // 预设 = **预置的一笔墨迹**，不是参数包。
 // 这样整个 demo 只有一条路径：墨迹 → 测量 → 场。
 // 这里只允许给两件东西：画什么（ink）、怎么拍（exposure/bloom/cam）。
@@ -949,26 +1105,57 @@ function applyPreset(name) {
 const cam = { yaw: 0.72, pitch: 0.26, dist: 3.15 };
 let velYaw = 0, velPitch = 0;
 let dragging = false, lastX = 0, lastY = 0;
+// 按下中的指针。两根手指时不能再转视角 —— 否则捏合缩放的同时画面在打转。
+const ptrs = new Set();
+// 双击复位：移动端没有滚轮也没有 R 键，需要一个回到默认机位的手势
+let tapT = 0, moved = false;
+
+function resetView() {
+  cam.yaw = 0.72; cam.pitch = 0.26; cam.dist = 3.15;
+  velYaw = velPitch = 0;
+}
 
 canvas.addEventListener('pointerdown', e => {
-  dragging = true; lastX = e.clientX; lastY = e.clientY;
+  ptrs.add(e.pointerId);
+  if (ptrs.size > 1) {
+    // 第二根手指落下：交棒给双指缩放，停止旋转
+    dragging = false;
+    canvas.classList.remove('dragging');
+    return;
+  }
+  dragging = true; moved = false;
+  lastX = e.clientX; lastY = e.clientY;
   canvas.classList.add('dragging');
   canvas.setPointerCapture(e.pointerId);
 });
 canvas.addEventListener('pointermove', e => {
-  if (!dragging) return;
+  if (!dragging || ptrs.size > 1) return;
+  // 双指缩放结束、抬起一根后重新接上旋转：先把基准点对齐，别让画面跳一下
+  if (!isFinite(lastX)) { lastX = e.clientX; lastY = e.clientY; return; }
   const dx = e.clientX - lastX, dy = e.clientY - lastY;
   lastX = e.clientX; lastY = e.clientY;
+  if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
   velYaw = -dx * 0.006;
   velPitch = dy * 0.006;
   cam.yaw += velYaw;
   cam.pitch = clamp(cam.pitch + velPitch, -1.45, 1.45);
 });
 function endDrag(e) {
-  if (!dragging) return;
+  ptrs.delete(e.pointerId);
+  const wasDragging = dragging;
   dragging = false;
   canvas.classList.remove('dragging');
   try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+
+  if (wasDragging && !moved) {
+    const now = performance.now();
+    if (now - tapT < 320) { resetView(); tapT = 0; }
+    else tapT = now;
+  }
+
+  // 一根手指抬起、另一根还按着：重新接上旋转，不必抬手重按。
+  // 这段必须在 wasDragging 判断之外 —— 双指缩放时 dragging 已经是 false 了。
+  if (ptrs.size === 1) { dragging = true; moved = true; lastX = NaN; }
 }
 canvas.addEventListener('pointerup', endDrag);
 canvas.addEventListener('pointercancel', endDrag);
@@ -1525,6 +1712,8 @@ function setInkMode(on) {
   document.getElementById('inkDraw').textContent = on ? '收起墨迹' : '画墨迹';
 
   if (on) {
+    // 手机上抽屉占了下半屏，不收起来就没地方画 —— 画完用右下角的 ☰ 再打开
+    if (MOBILE) setPanel(false);
     clearTimeout(ink.fadeTimer);
     document.body.classList.remove('inked');
     // 法阵画在平面上：先把相机拉到俯视，2D 墨迹才对得上地面
@@ -1704,11 +1893,15 @@ document.getElementById('inkClear').addEventListener('click', () => {
 
 let cw = 1, ch = 1;
 
-let RENDER_SCALE = parseFloat(QS.get('scale') || '0.85');
-if (!(RENDER_SCALE > 0.2 && RENDER_SCALE <= 2)) RENDER_SCALE = 0.85;
+let RENDER_SCALE = parseFloat(QS.get('scale') || (MOBILE ? '0.60' : '0.85'));
+if (!(RENDER_SCALE > 0.2 && RENDER_SCALE <= 2)) RENDER_SCALE = MOBILE ? 0.60 : 0.85;
+
+// 移动端 dpr 上限压到 1.25：手机 dpr 是 3，乘 0.6 还有 1.8 倍物理像素，
+// 对一个每像素走 56 步的体积场来说这是白扔的填充率。
+const DPR_CAP = MOBILE ? 1.25 : 1.5;
 
 function resize() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 1.5) * RENDER_SCALE;
+  const dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP) * RENDER_SCALE;
   const nw = Math.max(1, Math.round(canvas.clientWidth * dpr));
   const nh = Math.max(1, Math.round(canvas.clientHeight * dpr));
   if (canvas.width !== nw || canvas.height !== nh) {
@@ -1760,6 +1953,29 @@ let spellGrow = 1, spellFade = 1, spellAge = 1;
 // 没有一个共同的绝对时刻能同时让它们都在峰值，所以只能按比例停。
 const STILL_AGE = QS.get('age') !== null ? Math.max(0, parseFloat(QS.get('age'))) : null;
 
+/* 自适应分辨率 —— 只在移动端生效，而且只降不升。
+   手机 GPU 的差别比桌面大得多（同样是"支持 WebGL2"，有的是 8 核有的是 2 核），
+   与其猜一个固定值，不如让它自己掉档：连续两个 1.2s 窗口低于 26fps 就乘 0.82，
+   下限 0.42。不升回去，因为升档会立刻又掉下来 —— 那叫抖，不叫自适应。
+   桌面不动：截图与金标都跑在固定分辨率上。 */
+let perfWin = 0, perfFrames = 0, perfBad = 0;
+function adaptPerf(dt) {
+  if (STILL || !MOBILE || dt <= 0) return;
+  perfWin += dt; perfFrames++;
+  if (perfWin < 1.2) return;
+  const f = perfFrames / perfWin;
+  perfWin = 0; perfFrames = 0;
+  if (f < 26 && RENDER_SCALE > 0.42) {
+    if (++perfBad >= 2) {
+      RENDER_SCALE = Math.max(0.42, RENDER_SCALE * 0.82);
+      perfBad = 0;
+      resize();
+    }
+  } else {
+    perfBad = 0;
+  }
+}
+
 function tickSpell(dt) {
   spellAge = t - spell.t0;
   if (STILL) {
@@ -1787,6 +2003,7 @@ function frame(now) {
   t += dt;
 
   tickSpell(dt);
+  adaptPerf(dt);
 
   resize();
 
@@ -1903,33 +2120,58 @@ function frame(now) {
 
   // FPS（单帧模式下 dt=0，永远攒不到 0.5s，所以首帧强制刷一次，否则截图里读数是空的）
   frames++; fpsT += dt;
-  if (fpsT >= 0.5 || frames === 1) {
+  // STILL 模式下 dt=0，永远攒不到 0.5s —— 那样读数会停在首帧的旧尺寸上，
+  // 截图里报的分辨率是错的。单帧模式干脆每帧刷。
+  if (fpsT >= 0.5 || frames === 1 || STILL) {
     fps = fpsT > 0 ? frames / fpsT : 0;
     frames = 0; fpsT = 0;
     const inner = Math.min(0.96, P.rho0 + (P.shells - 1) * P.spread);
-    hud.innerHTML =
-      '<b>' + (STILL ? '—' : fps.toFixed(0)) + '</b> fps &nbsp;·&nbsp; ' + cw + '×' + ch +
-      ' &nbsp;·&nbsp; ' + (P.steps | 0) + ' 步<br>' +
-      '壳 <b>' + (P.shells | 0) + '</b> &nbsp; ρ<sub>max</sub> <b>' + inner.toFixed(2) + '</b>' +
-      ' &nbsp; w <b>' + P.width.toFixed(3) + '</b><br>' +
-      // 谱：列出幅度最大的两阶。场不是"一个 m"，所以不再只报一个数。
-      '谱 <b>' + topSpec(P.specA) + '</b>' +
-      ' &nbsp; 集中 <b>' + P.conc.toFixed(2) + '</b>' +
-      ' &nbsp; Heat <span class="warm">' + P.heat.toFixed(2) + '</span>' +
-      ' &nbsp; Exp <b>' + P.exposure.toFixed(2) + '</b>' +
-      ' &nbsp; D <b>' + P.density.toFixed(2) + '</b>' +
-      ' &nbsp; Fill <b>' + P.fill.toFixed(2) + '</b><br>' +
-      // 时间轴：一眼看出"现在是生长中 / 峰值 / 消散"
-      '年龄 <b>' + spellAge.toFixed(2) + '</b>/' + (spell.life + spell.fadeT).toFixed(1) + 's' +
-      ' &nbsp; 生长 <b>' + spellGrow.toFixed(2) + '</b>' +
-      ' &nbsp; 存活 <b>' + spellFade.toFixed(2) + '</b>' +
-      ' &nbsp; 键 <span class="warm">' + spell.bond.toFixed(2) + '</span><br>' +
-      (ink.lastMeasure && ink.fired
-        ? '<span class="warm">墨迹驱动</span> · ' + ink.lastMeasure.strokeCount + ' 笔' +
-          ' &nbsp; m=' + ink.lastMeasure.bestM + ' A=' + ink.lastMeasure.bestA.toFixed(2) +
-          ' &nbsp; ' + (ink.lastMeasure.closed ? '闭合' : '开放') +
-          ' &nbsp; β=' + P.twist.toFixed(1) + ' &nbsp; 连续=' + P.cont.toFixed(2) + '<br>'
-        : '<span style="opacity:.62">拖拽旋转 · 滚轮缩放 · 空格暂停自转 · H 收起面板</span><br>');
+    // 移动端只留三行：屏幕高度是稀缺资源，五行读数会把场挤成一条缝。
+    // 桌面那五行里有 width / ρmax / Fill / D —— 这些是"我调对了没有"的核对，
+    // 手机上用户不看核对，只看"现在是什么状态"。
+    if (MOBILE) {
+      hud.innerHTML =
+        '<b>' + (STILL ? '—' : fps.toFixed(0)) + '</b> fps · ' + cw + '×' + ch +
+        ' · ' + (P.steps | 0) + ' 步<br>' +
+        '年龄 <b>' + spellAge.toFixed(1) + '</b>/' + (spell.life + spell.fadeT).toFixed(1) + 's' +
+        ' · 生长 <b>' + spellGrow.toFixed(2) + '</b>' +
+        ' · 键 <span class="warm">' + spell.bond.toFixed(2) + '</span><br>' +
+        (ink.lastMeasure && ink.fired
+          ? '热 <span class="warm">' + P.heat.toFixed(2) + '</span>' +
+            ' · 集中 <b>' + P.conc.toFixed(2) + '</b>' +
+            ' · 谱 <b>' + topSpec(P.specA) + '</b>'
+          : '<span style="opacity:.62">单指旋转 · 双指缩放 · 双击复位</span>');
+      if (DBG) {
+        hud.innerHTML += '<br><span style="opacity:.55">vp ' + window.innerWidth + '×' + window.innerHeight +
+          ' · css ' + canvas.clientWidth + '×' + canvas.clientHeight +
+          ' · dpr ' + (window.devicePixelRatio || 1).toFixed(2) +
+          ' · scale ' + RENDER_SCALE.toFixed(2) + ' · coarse ' + (COARSE ? 1 : 0) + '</span>';
+      }
+    } else {
+      hud.innerHTML =
+        '<b>' + (STILL ? '—' : fps.toFixed(0)) + '</b> fps &nbsp;·&nbsp; ' + cw + '×' + ch +
+        ' &nbsp;·&nbsp; ' + (P.steps | 0) + ' 步<br>' +
+        '壳 <b>' + (P.shells | 0) + '</b> &nbsp; ρ<sub>max</sub> <b>' + inner.toFixed(2) + '</b>' +
+        ' &nbsp; w <b>' + P.width.toFixed(3) + '</b><br>' +
+        // 谱：列出幅度最大的两阶。场不是"一个 m"，所以不再只报一个数。
+        '谱 <b>' + topSpec(P.specA) + '</b>' +
+        ' &nbsp; 集中 <b>' + P.conc.toFixed(2) + '</b>' +
+        ' &nbsp; Heat <span class="warm">' + P.heat.toFixed(2) + '</span>' +
+        ' &nbsp; Exp <b>' + P.exposure.toFixed(2) + '</b>' +
+        ' &nbsp; D <b>' + P.density.toFixed(2) + '</b>' +
+        ' &nbsp; Fill <b>' + P.fill.toFixed(2) + '</b><br>' +
+        // 时间轴：一眼看出"现在是生长中 / 峰值 / 消散"
+        '年龄 <b>' + spellAge.toFixed(2) + '</b>/' + (spell.life + spell.fadeT).toFixed(1) + 's' +
+        ' &nbsp; 生长 <b>' + spellGrow.toFixed(2) + '</b>' +
+        ' &nbsp; 存活 <b>' + spellFade.toFixed(2) + '</b>' +
+        ' &nbsp; 键 <span class="warm">' + spell.bond.toFixed(2) + '</span><br>' +
+        (ink.lastMeasure && ink.fired
+          ? '<span class="warm">墨迹驱动</span> · ' + ink.lastMeasure.strokeCount + ' 笔' +
+            ' &nbsp; m=' + ink.lastMeasure.bestM + ' A=' + ink.lastMeasure.bestA.toFixed(2) +
+            ' &nbsp; ' + (ink.lastMeasure.closed ? '闭合' : '开放') +
+            ' &nbsp; β=' + P.twist.toFixed(1) + ' &nbsp; 连续=' + P.cont.toFixed(2) + '<br>'
+          : '<span style="opacity:.62">拖拽旋转 · 滚轮缩放 · 空格暂停自转 · H 收起面板</span><br>');
+    }
   }
 
   requestAnimationFrame(frame);
@@ -1947,10 +2189,7 @@ document.getElementById('loopSpell').addEventListener('change', e => {
   if (spell.loop) { spell.t0 = t - Math.min(spellAge, spell.life); }
 });
 
-document.getElementById('resetView').addEventListener('click', () => {
-  cam.yaw = 0.72; cam.pitch = 0.26; cam.dist = 3.15;
-  velYaw = velPitch = 0;
-});
+document.getElementById('resetView').addEventListener('click', resetView);
 
 // 随机一发 = 随机**一笔墨迹**，不是随机参数。
 // 随机参数会造出"没有任何墨迹能产生的形态"，那正是要消灭的东西。
@@ -1994,14 +2233,48 @@ document.getElementById('randomize').addEventListener('click', () => {
   markPreset(null);
 });
 
-function togglePanelFn() {
-  const hidden = panel.classList.toggle('hidden');
-  togglePanel.classList.toggle('show', hidden);
+/* 面板开合：桌面是右侧卡片，移动端是底部抽屉。只用一个状态，
+   因为 ☰ 的显隐、抽屉的位移都跟着它走（CSS 里用 --out 区分方向）。 */
+function setPanel(open) {
+  panel.classList.toggle('hidden', !open);
+  togglePanel.classList.toggle('show', !open);
+  // 抽屉占了下半屏：画布上推，让场留在可见的那一半（见 CSS body.sheet）
+  document.body.classList.toggle('sheet', open);
 }
+function togglePanelFn() { setPanel(panel.classList.contains('hidden')); }
 togglePanel.addEventListener('click', togglePanelFn);
 panel.addEventListener('dblclick', e => {
   if (e.target === panel) togglePanelFn();
 });
+
+/* 抽屉把手：往下拖 64px 就收起，不到就弹回。
+   移动端的底部抽屉没有这个手势会很别扭 —— 手指已经在那儿了。 */
+const grip = document.getElementById('panelGrip');
+document.getElementById('panelClose').addEventListener('click', () => setPanel(false));
+
+let gripY = null, gripDy = 0;
+grip.addEventListener('pointerdown', e => {
+  if (e.target.id === 'panelClose') return;
+  gripY = e.clientY; gripDy = 0;
+  grip.setPointerCapture(e.pointerId);
+  panel.style.transition = 'none';
+});
+grip.addEventListener('pointermove', e => {
+  if (gripY === null) return;
+  gripDy = Math.max(0, e.clientY - gripY);
+  panel.style.transform = 'translateY(' + gripDy + 'px)';
+});
+function gripEnd(e) {
+  if (gripY === null) return;
+  gripY = null;
+  panel.style.transition = '';
+  panel.style.transform = '';
+  if (gripDy > 64) setPanel(false);
+  gripDy = 0;
+  try { grip.releasePointerCapture(e.pointerId); } catch (_) {}
+}
+grip.addEventListener('pointerup', gripEnd);
+grip.addEventListener('pointercancel', gripEnd);
 
 window.addEventListener('keydown', e => {
   if (e.key === ' ') { e.preventDefault(); P.autoRotate = !P.autoRotate; syncUI(); }
@@ -2014,6 +2287,15 @@ window.addEventListener('keydown', e => {
 /* ---------------- 启动 ---------------- */
 
 buildUI();
+
+// 移动端一进来先看场，不先看面板。面板是个底部抽屉，☰ 在右下角。
+// ?panel=1 直接展开（移动端默认收起，演示与截图时用得上）；&scroll=1 滚到底
+if (QS.get('panel') === '1') {
+  setPanel(true);
+  if (QS.get('scroll') === '1') {
+    setTimeout(() => { panel.scrollTop = panel.scrollHeight; }, 400);
+  }
+} else if (MOBILE) setPanel(false);
 
 // 允许用 ?p=三瓣 直接进某个预设。
 // URL 只覆盖**真正测不出的**两项（曝光/辉光）+ 步数。
