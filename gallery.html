@@ -62,6 +62,11 @@
   }
   figure:hover { border-color: rgba(127,178,255,.40); transform: translateY(-2px); }
   figure img { display: block; width: 100%; height: auto; }
+  /* 并排对比图（1208×580 左右）单独占一行，不挤进 auto-fill 的小格 */
+  .figure-wide {
+    max-width: 1240px; margin: 0 auto 16px;
+    display: grid; gap: 16px; grid-template-columns: 1fr;
+  }
   figcaption {
     padding: 10px 12px 12px; font-size: 11.5px; line-height: 1.7;
     color: var(--dim); border-top: 1px solid var(--line);
@@ -164,8 +169,9 @@
     <img src="final_法阵.png" alt="法阵">
     <figcaption>
       <b>法阵</b> · 画三圈同心 + 八条射线<br>
-      <span class="m">8 阶 0.26 · 集中 1.00 · 3 笔 → 3 壳</span><br>
+      <span class="m">8 阶 0.26 · 16 阶 0.26 · 集中 1.00 · 11 笔 → 3 壳</span><br>
       不是「画一个八角星图案」，是「画出会产生 8 阶谱的墨迹」。
+      两阶等幅是窄辐条的**梳状谱**：只有一次谐波时是八个宽瓣，补上 16 阶的二次谐波才收成脊。
     </figcaption>
   </figure>
 </div>
@@ -259,10 +265,47 @@
     但辐条短 8% 不会让场差 50% —— 那叫过度敏感，手一抖场就变，测的就不是墨迹了。</span></div>
 </div>
 
+<h2>极向 · 一次被数据否掉的扩展</h2>
+<div class="figure-wide">
+  <figure>
+    <img src="cmp_pol_环.png" alt="环：左球壳，右薄环面">
+    <figcaption>
+      <b>环</b> · 左＝极向关（球壳，像一个能量球）· 右＝极向开（厚度 = 笔宽，<span class="m">?penw=0.052</span>）<br>
+      平面上的圈在 3D 里应该是一个<b>平躺的薄环面</b>，不是球壳。开了极向之后它是了 —— 有透视、有厚度，而且更准。
+    </figcaption>
+  </figure>
+  <figure>
+    <img src="cmp_pol_涡.png" alt="涡：左球状螺旋，右塌成横带">
+    <figcaption>
+      <b>涡</b> · 同一个开关，同一条墨迹<br>
+      压成单层之后它<b>塌了</b>。涡的立体感本来就来自球壳 —— 球壳的<b>多层投影</b>在替我们做平均，
+      一旦只剩一层，角向的暗节点和颗粒的空洞全部直接可见。
+    </figcaption>
+  </figure>
+</div>
+
+<div class="note">
+  <div class="row"><span class="k">结论</span>
+    <span>基本身是对的：离线实测（<code>tools/polbasis_test.py</code>），<b>两个可动高斯带</b>在五个目标上
+    平均误差 <b>2.0%</b>、极差 <b>4.0pp</b> —— 环面 0.0%、锥形 3.3%、双锥 4.1%、均匀球 2.7%、宽赤道带 0.1%。
+    <b>勒让德全否</b>：l≤16 对环面还有 19.2%、对锥形 26.3%（窄带 ≈ δ 函数，收敛极慢）；
+    <b>复合基也否</b>：l≤2 + 带反而退化到 13.3%/45pp，因为宽带跟 l=0 共线，最小二乘近奇异时两者互相抵消。<br>
+    但<b>手绘路径默认关闭</b>。不是做不出来，是没有依据：墨迹画在平面上，2D 笔画里没有一个比特的 y 信息，
+    「极向多宽」测不出来。<span class="hit">测不出 ⇒ 不给值</span>（不是给滑杆）。
+    开口留给拟合路径 —— 有 3D 数据时，锥形、双锥、真环面都成了基张成空间里的一批系数。</span></div>
+  <div class="row"><span class="k">金标</span>
+    <span><code>?penw=0</code> 时与加极向之前<b>逐像素一致</b>（0 diff / max 0）。<br>
+    shader 里 <code>uPenW ≤ 0</code> 整段不进去，所以关掉不是「乘 1」，是<b>真的没有这段代码</b>。</span></div>
+  <div class="row"><span class="k">顺带说明一件事</span>
+    <span>为什么压扁会把涡毁掉、把环变准：球壳在屏幕上把不同纬度的密度叠在一起，
+    等效于一次免费的抗锯齿；扁成单层就没有这个平均了。所以「压扁好不好」不是审美问题，
+    是<b>这个形态有没有靠平均活着</b>。</span></div>
+</div>
+
 <div class="note">
   <div class="row"><span class="k">测什么</span>
     <span>笔数 → 壳数 · 质心 → 原点 · rMean → 半径 · rStd → 壳间距/颗粒 · 协方差 → 各向异性 + 主轴 ·
-    A<sub>m</sub>/P<sub>m</sub>（m=1…8）→ <b>整条角向谱</b>（8 阶全部进 shader）· 闭合 → 压扁 + 可挖洞 · 中心覆盖 → Fill ·
+    A<sub>m</sub>/P<sub>m</sub>（m=1…16）→ <b>整条角向谱</b>（16 阶全部进 shader）· 闭合 → 压扁 + 可挖洞 · 中心覆盖 → Fill ·
     有符号转角 → 手性 + 自旋符号 · 曲率 → 自旋幅值 · 应力/结构/浓度/回路/笔数 → <b>热</b> ·
     闭合/瓣/多笔 → <b>Bond</b> → 生长速率与寿命</span></div>
   <div class="row"><span class="k">热怎么来的</span>
@@ -284,12 +327,12 @@
     <span>§7.5：跨过法阵边界只能带走<b>谱</b>。旧版只带走 argmax A<sub>m</sub> —— 一个峰，
     等于把谱降采样成一个数。连续谱（螺旋）装不进一个峰，于是代码里长出三条只服务螺旋的特例：
     <code>isSpiral ? 2 : 0</code>、<code>isSpiral ? chir*5.0 : 0</code>、<code>isSpiral ? 0.82 : …</code>。<br>
-    现在 8 阶 <code>A<sub>m</sub></code> 与 <code>P<sub>m</sub></code> 全传进去，一次消掉三处手写：
+    现在 16 阶 <code>A<sub>m</sub></code> 与 <code>P<sub>m</sub></code> 全传进去，一次消掉三处手写：
     <b>挑阶</b>没了、<b>二次谐波 0.42</b>没了（量出来是 0.09）、<b>归一化 0.62</b>没了
     （换成 <code>1/(1+½ΣA²)</code>，由谱自己算）。三条特例的位置改由一条<b>可测量</b>顶上 ——
     <b>谱的集中度</b>：<code>conc = max A² / Σ A²</code>。1 = 离散峰，低 = 连续谱。<br>
     实测：法阵 1.00 · 椭圆 0.95 · 三瓣 0.94 · 涡 0.45 · 环 0.15（能量≈0，轴对称）。<br>
-    8 阶不必 8 次三角函数：<code>cos(mx)</code> 用切比雪夫递推，一次 cos/sin 换 8 阶。<br>
+    16 阶不必 16 次三角函数：<code>cos(mx)</code> 用切比雪夫递推，一次 cos/sin 换 16 阶。<br>
     <b>底噪扣除（暗帧）</b>：离散采样 + 有限圈数泄漏，任何墨迹的谱都有非零底。
     直接渲染它，圆环会长出 8 道波纹、螺旋会长出两个假瓣。底取各阶幅度的<b>中位数</b>
     （假设最多一半的阶携带真结构）。扣完圆环的 A 全为 0 ⇒ 场是<b>精确</b>的轴对称 —— 这是可验证的金标。</span></div>

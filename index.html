@@ -417,7 +417,10 @@
      g_b(x) = exp(−(x/w_b)²)
    3D 改动（theory §27-27 列出的代价）：
      u → 球半径 r；θ → 方位角；新增极角 φ（仰角）
-     角向谱 → 柱谐近似：环向阶 m（绕轴）。极向阶 n 需 3D 分布，墨迹给不出，已删除
+     角向谱 → 柱谐近似：环向阶 m（绕轴）1..16。极向用「两个可动高斯带」
+       （tools/polbasis_test.py：带×2 平均 2.0%/极差 4.0pp，勒让德全否），
+       但手绘路径只留第 1 个带且默认关闭 —— 平面墨迹没有 y 信息，带宽测不出。
+       拟合路径（3D 数据）才给带的位置与宽度。
      壳剖面仍是内外对称的高斯 ⇒ 必须保留 Fill（§22.1 / S33）
    不动的东西：温度剖面 T = lerp(d(1−0.85d), d², Heat)、lean 以 1 为中心、
               颗粒、以及"不查表"——预设只是参数包，不是图案
@@ -498,6 +501,19 @@ uniform float uSS[17];
 /* 平方归一：1/(1+½ΣA²)。让无瓣的场和满瓣的场落在同一亮度尺度 ——
    原来这是「m=0 乘 1、有瓣乘 0.62」的硬开关，现在由谱自己算。 */
 uniform float uNorm;
+/* 极向带：φ = asin(y/r) 上以 φ₀ 为中心的一条高斯带，宽度 w（弧度）。
+   uPenW 是**垂直厚度**（3D 世界单位），shader 按 w = uPenW/ρ 换算成角宽 ——
+   于是每层壳的 y 厚度都等于笔宽，与半径无关。
+   φ₀ 是带中心：0 = 赤道（墨迹所在的平面）。
+   离线结论（tools/polbasis_test.py，5 个目标）：
+     纯勒让德 l≤16 平均 13.3%、极差 26.2pp（窄带是 δ 函数，收敛慢）
+     l≤2 + 带 平均 13.3%、极差 45.3pp（宽带上跟 l=0 共线，最小二乘病态）
+     **两个可动带 平均 2.0%、极差 4.0pp** ← 唯一不偏科的基
+   所以极向不需要勒让德，只需要带。这里实装第一个带（手绘路径只用它），
+   第二个带等拟合路径（有 3D 数据）再填。
+   uPenW ≤ 0 时整段不进去，与加极向之前逐位一致（金标）。 */
+uniform float uPenW;
+uniform float uPolPhi0;
 uniform float uTwist;
 uniform float uSpin;
 uniform float uSquash;
@@ -629,7 +645,8 @@ float fieldDensity(vec3 p, float grainAmt) {
      16 个 cos 逐个算太贵（每个采样点都要算一次），用切比雪夫递推：
        cos(mx) = 2cos(x)·cos((m−1)x) − cos((m−2)x)
      一次 cos/sin 换 16 阶 —— 每阶只多 4 次乘加，比多算一次三角函数便宜。
-     极向阶 n 已删除：墨迹画在平面上，没有极向信息，测不出来。
+     极向不走阶 n：球谐/勒让德在窄带上收敛极慢（l≤16 对环面仍 19%），
+     走下面的高斯带（带×2 平均 2.0%）。见 tools/polbasis_test.py。
      （这是"抬阶"，不是"换基"：傅里叶早已完备，只是被截断在 8。） */
   float angX = phA - spin;
   float cx = cos(angX), sx = sin(angX);
@@ -699,7 +716,18 @@ float fieldDensity(vec3 p, float grainAmt) {
     float ang = max(1.0 + lobeS, 0.0);
     ang = ang * ang * uNorm;
 
-    sum += uWeight[b] * g * ang;
+    /* 极向：只留赤道附近那一层。带宽 w = 笔宽/ρ ⇒ 每壳的**垂直厚度恒等于笔宽**，
+       和笔在纸上画出的粗细是同一个数。所以圆环成了平躺的薄环面，而不是球壳；
+       半径越大，极向角越小，同一个 y 厚度对应更窄的 φ 带。
+       uPenW ≤ 0 时整段不进去，与加极向之前逐位一致（金标）。 */
+    float pol = 1.0;
+    if (uPenW > 0.0) {
+      float pw = uPenW / max(rho, 0.02);
+      float pp = (phi - uPolPhi0) / pw;
+      pol = exp(-pp * pp);
+    }
+
+    sum += uWeight[b] * g * ang * pol;
   }
 
   // 空腔：按**柱半径**挖，不是球半径。球壳中心本来就空，挖球半径等于没挖；
@@ -909,7 +937,7 @@ const U = locs(progScene, [
   'uRes','uTime','uCamPos','uCamBasis','uTanHalfFov',
   'uShells','uRho','uWidth','uWeight','uFill',
   'uSA','uSC','uSS','uNorm','uTwist','uSpin','uSquash',
-  'uHeat','uGrain','uCore','uHole','uDensity','uExposure',
+  'uHeat','uGrain','uCore','uHole','uPenW','uPolPhi0','uDensity','uExposure',
   'uAniso','uAxis',
   'uLight','uSteps','uGrow','uFade'
 ]);
@@ -979,6 +1007,16 @@ const P = {
   grain: 0.80,
   core: 0.10,
   hole: 0.00,
+  // 极向带：把壳从"球壳"收成"赤道薄层"。宽度 = 笔宽/ρ，中心 = 赤道。
+  // **手绘路径默认关闭**（penW = 0）。理由不是做不出来，而是没有依据：
+  // 墨迹画在平面上，2D 笔画里没有一丁点 y 方向信息，所以"极向多宽"测不出来。
+  // 按纪律（能测的交给墨迹，测不出的才配滑杆）它就不该有值。
+  // 更实际的原因是视觉：环压扁后是真正的环面（好），涡压扁后几乎消失（坏）——
+  // 涡的立体感恰恰来自球壳。见 _shots/pol_环_0.052.png / pol_涡_0.052.png。
+  // 极向真正的用武之地是**拟合路径**：有 3D 数据时它由数据给，
+  // 于是锥形、双锥、真环面都成了基张成的空间里的一批系数（polbasis_test.py 2.0%/4.0pp）。
+  penW: 0.0,
+  polPhi0: 0.0,
   aniso: 1.0,
   axis: 0.0,
   density: 1.4,
@@ -1225,8 +1263,9 @@ function topSpec(A) {
      3. 点火（把谱写进参数，墨迹转暖色，场亮起）
 
    一条纪律：**测不到的就不写**。
-   Heat / Grain 是材质，平面墨迹给不出；极向阶 n 需要 3D 分布，已删除。
-   这两样留在滑杆上，读数区明确标「未测」。
+   Heat 由应力/结构/浓度/回路四项测出，Grain 由径向离散度 + 连续谱 + 细节度测出。
+   现在唯一测不到的是**极向带宽**：平面墨迹没有 y 方向信息（见 §P2b），
+   所以它默认关闭、读数区标「未测」，而不是配一个滑杆。
    ============================================================ */
 
 const inkCanvas = document.getElementById('ink');
@@ -1704,7 +1743,7 @@ function renderInkRead(M) {
     '键 <b>' + M.bond.toFixed(2) + '</b> &nbsp;' +
     '<span class="miss">生长 ' + M.sigma.toFixed(1) +
     '/s · 寿命 ' + M.life.toFixed(1) + 's</span><br>' +
-    '<span class="miss">未测：极向阶 n（需 3D 分布）· 曝光 / 辉光（镜头）</span>';
+    '<span class="miss">未测：极向带宽（平面墨迹无 y）· 曝光 / 辉光（镜头）</span>';
 }
 
 /* ---- 点火：把谱写进参数 ---- */
@@ -2154,6 +2193,8 @@ function frame(now) {
   gl.uniform1f(U.uGrain, P.grain);
   gl.uniform1f(U.uCore, P.core);
   gl.uniform1f(U.uHole, P.hole);
+  gl.uniform1f(U.uPenW, P.penW);
+  gl.uniform1f(U.uPolPhi0, P.polPhi0);
   gl.uniform1f(U.uAniso, P.aniso);
   gl.uniform1f(U.uAxis, P.axis);
   gl.uniform1f(U.uDensity, P.density);
@@ -2389,6 +2430,11 @@ const IMAGE_KEYS = ['exposure', 'bloom', 'steps'];
 for (const k of IMAGE_KEYS) {
   const v = QS.get(k);
   if (v !== null && !isNaN(parseFloat(v))) P[k] = parseFloat(v);
+}
+// ?penw=0 —— 关掉极向，用于金标对照（应当与加极向之前逐位一致）。
+// 它是调试后门而不是形态旋钮：penW 的正式来源是笔宽这个世界常数。
+if (QS.get('penw') !== null && !isNaN(parseFloat(QS.get('penw')))) {
+  P.penW = Math.max(0, parseFloat(QS.get('penw')));
 }
 syncUI();
 markPreset(qp && PRESETS[qp] ? qp : null);
