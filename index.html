@@ -485,13 +485,16 @@ uniform float uRho[3];
 uniform float uWidth[3];
 uniform float uWeight[3];
 uniform float uFill;
-/* 角向谱：uSA[m] = A_m·GAIN，uSC/uSS[m] = cos P_m / sin P_m，m = 1..8（m=0 恒为 0）
+/* 角向谱：uSA[m] = A_m·GAIN，uSC/uSS[m] = cos P_m / sin P_m，m = 1..16（m=0 恒为 0）
    跨过法阵边界带走的是整条谱（§7.5），不是一个 m。
    旧版只传 orderM/amp/phase 三个数，等于把谱压成一个峰；连续谱（螺旋）
-   装不进一个峰，只好在 JS 里给螺旋开特例。整条谱传进来，特例就不需要了。 */
-uniform float uSA[9];
-uniform float uSC[9];
-uniform float uSS[9];
+   装不进一个峰，只好在 JS 里给螺旋开特例。整条谱传进来，特例就不需要了。
+   8 → 16 的依据（tools/angbasis_test.py T1）：8 阶对星形域的重构误差 1.9–4.7%
+   （六角冰晶 4.72%、八辐条 4.58%），16 阶降到 0.6–2.8%。傅里叶本身完备，
+   所以这是**抬阶**不是换基；圆/椭圆的 9–16 阶恒为 0，逐位不变。 */
+uniform float uSA[17];
+uniform float uSC[17];
+uniform float uSS[17];
 /* 平方归一：1/(1+½ΣA²)。让无瓣的场和满瓣的场落在同一亮度尺度 ——
    原来这是「m=0 乘 1、有瓣乘 0.62」的硬开关，现在由谱自己算。 */
 uniform float uNorm;
@@ -622,11 +625,12 @@ float fieldDensity(vec3 p, float grainAmt) {
   float phA  = theta;
   float phN  = theta - spin + uTwist * (r - uRho[0] * growR) * 0.5;
 
-  /* 完整谱：8 阶全叠。这一条式子就是「场 = 墨迹的谱」，没有挑阶。
-     8 个 cos 逐个算太贵（每个采样点都要算一次），用切比雪夫递推：
+  /* 完整谱：16 阶全叠。这一条式子就是「场 = 墨迹的谱」，没有挑阶。
+     16 个 cos 逐个算太贵（每个采样点都要算一次），用切比雪夫递推：
        cos(mx) = 2cos(x)·cos((m−1)x) − cos((m−2)x)
-     一次 cos/sin 换 8 阶 —— 比旧版那两个 cos 还便宜。
-     极向阶 n 已删除：墨迹画在平面上，没有极向信息，测不出来。 */
+     一次 cos/sin 换 16 阶 —— 每阶只多 4 次乘加，比多算一次三角函数便宜。
+     极向阶 n 已删除：墨迹画在平面上，没有极向信息，测不出来。
+     （这是"抬阶"，不是"换基"：傅里叶早已完备，只是被截断在 8。） */
   float angX = phA - spin;
   float cx = cos(angX), sx = sin(angX);
   float c0 = 1.0, s0 = 0.0, c1 = cx, s1 = sx;
@@ -634,9 +638,11 @@ float fieldDensity(vec3 p, float grainAmt) {
   /* 高频那一半单独累一份：低阶决定"大形"，高阶决定"小结构"。
      两者在亮度上已经分开（见下面的 ang），但在**几何**上原来共用一个 wob 系数，
      于是辐条这种 m=8 的细节只能让壳边抖 ±4%，看起来是毛边而不是结构。
-     把高阶单独提出来给轮廓加权 —— 低阶墨迹（三瓣）lobeHi≈0，形状逐位不变。 */
+     把高阶单独提出来给轮廓加权 —— 低阶墨迹（三瓣）lobeHi≈0，形状逐位不变。
+     门槛仍在 5 阶：8→16 是"往同一只桶里多倒几杯"，不是重新分桶，
+     这样 5–8 阶在轮廓上的权重和上一版完全一致。 */
   float lobeHi = 0.0;
-  for (int m = 1; m < 9; m++) {
+  for (int m = 1; m < 17; m++) {
     // cos(mx + P_m) = cos(mx)·cos P_m − sin(mx)·sin P_m
     float term = uSA[m] * (c1 * uSC[m] - s1 * uSS[m]);
     lobeS += term;
@@ -958,11 +964,13 @@ const P = {
   width: 0.052,
   fill: 0.05,
   squash: 1.0,
-  // 角向谱：A_m、cos P_m、sin P_m（m=1..8），全部由 measureInk 写入。
+  // 角向谱：A_m、cos P_m、sin P_m（m=1..16），全部由 measureInk 写入。
   // 参数表里没有「阶」这个数了 —— 场不是某个 m 的场，是整条谱的场。
-  specA: new Float32Array(9),
-  specC: new Float32Array(9),
-  specS: new Float32Array(9),
+  // 长度必须和 measureInk 的 17 一致：`P.specA.set(M.specA)` 源长超过目标
+  // 会抛 RangeError，而它是在渲染循环里调的 —— 一抛就是整屏黑，且不报编译错。
+  specA: new Float32Array(17),
+  specC: new Float32Array(17),
+  specS: new Float32Array(17),
   norm: 1.0,
   conc: 0, cont: 0,
   twist: 3.2,
@@ -1194,9 +1202,12 @@ function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
 function sm01(x) { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); }
 
 // 谱的读数：列出幅度最大的三阶。场不是「一个 m」的场，所以不再只报一个数。
+// 提示词门槛 0.06 不随阶数改：抬到 16 阶后，若门槛也降，读数会被 9–16 阶的
+// 小尾巴塞满（那些阶本来就该弱），反而看不出主峰在哪。
 function topSpec(A) {
   const idx = [];
-  for (let m = 1; m <= 8; m++) if (A[m] > 0.06) idx.push([m, A[m]]);
+  const M = A.length - 1;
+  for (let m = 1; m <= M; m++) if (A[m] > 0.06) idx.push([m, A[m]]);
   if (!idx.length) return '<span class="miss">m = 0（轴对称）</span>';
   idx.sort((p, q) => q[1] - p[1]);
   return idx.slice(0, 3).map(([m, a]) => m + ':' + a.toFixed(2)).join('&nbsp; ');
@@ -1391,9 +1402,11 @@ function measureInk(strokes) {
 
   // ---- 4. 角向谱：A_m e^{iP_m} = Σ w·r·e^{−imθ} / Σ w·r ----
   // 均匀圆 ⇒ 除 m=0 外全为 0（轴对称）；m 瓣 ⇒ A_m 独大。这就是"谱"。
-  const AH = new Float32Array(9), PH = new Float32Array(9);
+  // 测到 16 阶：8 阶对锐结构（六角冰晶 4.72%、八辐条 4.58%）不够，
+  // 16 阶降到 2.8%/2.8%。见 tools/angbasis_test.py T1。
+  const AH = new Float32Array(17), PH = new Float32Array(17);
   const rn = Math.max(1e-9, rSum);
-  for (let m = 1; m <= 8; m++) {
+  for (let m = 1; m <= 16; m++) {
     let re = 0, im = 0;
     for (const p of pts) {
       const ph = m * p.th;
@@ -1404,7 +1417,7 @@ function measureInk(strokes) {
     PH[m] = Math.atan2(im, re);
   }
   let bestM = 0, bestA = 0;
-  for (let m = 1; m <= 8; m++) if (AH[m] > bestA) { bestA = AH[m]; bestM = m; }
+  for (let m = 1; m <= 16; m++) if (AH[m] > bestA) { bestA = AH[m]; bestM = m; }
 
   // ---- 5. 闭合：端点间距为主判据，Aim 为辅助读数 ----
   // 直线过质心时 Aim 也≈0（正反抵消），所以不能只用 Aim —— 那会把直线误判成环。
@@ -1467,12 +1480,17 @@ function measureInk(strokes) {
   // （实测 ang 1.17↔0.93），螺旋会长出两个假瓣（A₂=0.10 里有一半是泄漏）。
   // 底 = 各阶幅度的**中位数**：假设最多一半的阶携带真结构，8 阶里通常只有 1–2 阶。
   // 圆环扣完 A 全为 0 ⇒ 场是**精确**的轴对称，这是可验证的金标。
-  const sorted = Array.from(AH.slice(1)).sort((p, q) => p - q);
+  // **只取前 8 阶算**：抬到 16 阶后若改用 16 阶中位数，底会整体下移，
+  // 于是所有既有形态（包括圆环）的 A−floor 都变了 —— 那不是"补细节"，是重标定。
+  const sorted = Array.from(AH.slice(1, 9)).sort((p, q) => p - q);
   const floorA = 0.5 * (sorted[3] + sorted[4]);
   // 谱的两个读数，先算 —— 后面三处衰减都要用它们。
   //   conc = max A² / Σ A²：1 = 离散峰（有瓣），低 = 连续谱
   //   cont = 有能量、但摊在很多阶上。环/盘的 eRaw≈0（轴对称）→ 0；三瓣 0.06；螺旋 0.55。
   //   这条量取代了 isSpiral 原来那三处专属响应（m=2 / twist=5 / grain=.82）。
+  // 累加范围仍是前 8 阶：cont 往下游喂 twist/grain/peakFade 三个已标定好的量，
+  // 把它换成 16 阶的算法等于同时改了三处与"抬阶"无关的手感。抬阶只该加细节，
+  // 不该顺手调走螺旋的扭转强度和颗粒度。
   let eRaw = 0;
   for (let m = 1; m <= 8; m++) eRaw += AH[m] * AH[m];
   const conc = eRaw > 1e-9 ? (bestA * bestA) / eRaw : 0;
@@ -1488,9 +1506,13 @@ function measureInk(strokes) {
   //   x = (A − floor)/(peak − floor) ∈ [0,1]
   //   a = span · x^γ        x=1 不动，x=0.1 → 0.24（细节的相对权重 ×2.4）
   // 圆环 A−floor ≡ 0 ⇒ x=0 ⇒ 仍是精确轴对称，金标不变。
-  const span = Math.max(1e-3, bestA - floorA);
+  // span 取**前 8 阶**的峰，不取 16 阶的峰：幂律拉伸的锚点一旦被新抬的阶
+  // 抢走，8 阶内所有既有形态的幅度都会跟着缩水 —— 那是重标定，不是补细节。
+  let peak8 = 0;
+  for (let m = 1; m <= 8; m++) if (AH[m] > peak8) peak8 = AH[m];
+  const span = Math.max(1e-3, peak8 - floorA);
   const GAMMA = 0.62;
-  const SA = new Float32Array(9), SC = new Float32Array(9), SS = new Float32Array(9);
+  const SA = new Float32Array(17), SC = new Float32Array(17), SS = new Float32Array(17);
   // 各向异性去重：椭圆的柱谐展开只有**偶阶**（A₂、A₄、A₆…），而线性压扁已经
   // 把椭圆精确表达了。再叠一次偶阶，圆就长出假的「四瓣」—— 同一个几何量
   // 不该走两条通道。所以 aniso 强时按比例扣掉所有偶阶，不只 m=2。
@@ -1501,19 +1523,25 @@ function measureInk(strokes) {
   // 旧版这里就是 `isSpiral ? 2 : 0` 那条特例；现在它是连续量，不点名。
   const peakFade = 1 - sm01((cont - 0.40) / 0.35);
   let energy = 0, mE = 0, allE = 0;
-  for (let m = 1; m <= 8; m++) {
+  for (let m = 1; m <= 16; m++) {
     const raw = Math.max(0, AH[m] - floorA);
     const x = raw / span;
     const a = span * Math.pow(x, GAMMA) * (m % 2 === 0 ? anisoW : 1) * peakFade;
     SA[m] = a * GAIN;
-    // 细节度用**未拉伸**的 raw 算：拉伸是我们做的，不该反过来改变"细节有多少"这个读数
-    const r2 = raw * raw;
-    allE += r2;
-    mE += m * r2;
+    // 细节度用**未拉伸**的 raw 算：拉伸是我们做的，不该反过来改变"细节有多少"这个读数。
+    // 只统计前 8 阶 —— detail 是既有读数（环 0 / 涡 0.29 / 三瓣 0.40 / 法阵 1.00），
+    // 扩到 16 阶会把分母的 8 也一起改掉，等于顺手重标定一个和这次改动无关的量。
+    if (m <= 8) {
+      const r2 = raw * raw;
+      allE += r2;
+      mE += m * r2;
+    }
     // 相位取负：shader 用 cos(mθ − m·spin + P_m)，而测的是 Σ w r e^{−imθ} 的 arg。
-    // cos/sin 在 JS 里先算好，shader 就只剩乘加 —— 8 阶不必 8 次三角函数。
+    // cos/sin 在 JS 里先算好，shader 就只剩乘加 —— 16 阶不必 16 次三角函数。
     SC[m] = Math.cos(-PH[m]);
     SS[m] = Math.sin(-PH[m]);
+    // norm 的能量必须累满 16 阶：它守的是"平方后的均值 = 1+½ΣA²"这条恒等式，
+    // 少算 9–16 阶，归一就偏小，画面整体过亮（圆/椭圆高阶为 0，不受影响）。
     energy += SA[m] * SA[m];
   }
   // 平方会让均值涨到 1 + ½ΣA²。除以它，无瓣的场和满瓣的场落在同一亮度尺度。
@@ -1533,7 +1561,7 @@ function measureInk(strokes) {
   // 读数面板报的是原始 A_m，映射用的是 SA —— 两者不能混，否则 heat 会为
   // 一个场里根本没渲染出来的峰算一次「反应」。
   let peakA = 0, peakM = 0;
-  for (let m = 1; m <= 8; m++) if (SA[m] > peakA) { peakA = SA[m]; peakM = m; }
+  for (let m = 1; m <= 16; m++) if (SA[m] > peakA) { peakA = SA[m]; peakM = m; }
   const specPeak = peakA / GAIN;         // 回到和 A_m 同量纲
   const hasStruct = specPeak >= 0.18;    // 与原来 hasLobes 同一阈值
   // ---- 反应剧烈程度 → Heat ----
