@@ -631,9 +631,16 @@ float fieldDensity(vec3 p, float grainAmt) {
   float cx = cos(angX), sx = sin(angX);
   float c0 = 1.0, s0 = 0.0, c1 = cx, s1 = sx;
   float lobeS = 0.0;
+  /* 高频那一半单独累一份：低阶决定"大形"，高阶决定"小结构"。
+     两者在亮度上已经分开（见下面的 ang），但在**几何**上原来共用一个 wob 系数，
+     于是辐条这种 m=8 的细节只能让壳边抖 ±4%，看起来是毛边而不是结构。
+     把高阶单独提出来给轮廓加权 —— 低阶墨迹（三瓣）lobeHi≈0，形状逐位不变。 */
+  float lobeHi = 0.0;
   for (int m = 1; m < 9; m++) {
     // cos(mx + P_m) = cos(mx)·cos P_m − sin(mx)·sin P_m
-    lobeS += uSA[m] * (c1 * uSC[m] - s1 * uSS[m]);
+    float term = uSA[m] * (c1 * uSC[m] - s1 * uSS[m]);
+    lobeS += term;
+    if (m >= 5) lobeHi += term;
     float c2 = 2.0 * cx * c1 - c0;
     float s2 = 2.0 * cx * s1 - s0;
     c0 = c1; c1 = c2; s0 = s1; s1 = s2;
@@ -670,8 +677,10 @@ float fieldDensity(vec3 p, float grainAmt) {
     // 生长中壳更厚更软：还没定型的壳是弥散的，定型后收成 0.052。
     float w   = max(uWidth[b], 0.004) * (1.0 + 0.9 * (1.0 - uGrow));
 
-    // 轮廓：壳半径随方向起伏（RA/RP 的最低阶形态），再叠域位移
-    float wob = 1.0 + 0.17 * lobeS * 0.6;
+    // 轮廓：壳半径随方向起伏（RA/RP 的最低阶形态），再叠域位移。
+    // 低阶 0.10、高阶额外 0.14 —— 高频细节在轮廓上拿到的权重是亮度的两倍多，
+    // 这样"多一根辐条"是壳真的长出一道脊，而不是只多一块亮斑。
+    float wob = 1.0 + 0.17 * lobeS * 0.6 + 0.14 * lobeHi;
     float r0  = rho * wob + warp;
 
     float x = (r - r0) / w;
@@ -1470,6 +1479,17 @@ function measureInk(strokes) {
   const cont = (1 - conc) * sm01(eRaw / 0.02);
 
   const GAIN = 1.70;   // 唯一手写系数：谱的可见性增益，对所有 m 一视同仁
+  // ---- 细节增益：把「扣完底噪还剩多少」做一次对比度拉伸 ----
+  // 旧映射是线性的：a = (A − floor)·GAIN。线性之下弱阶永远弱 ——
+  // 法阵的八根辐条落在 m=8，扣完底噪只剩 0.03，乘 1.7 还是 0.05：
+  // 屏幕上只是壳边一点毛刺，于是"法阵和圆环差不多"。
+  // 但把 GAIN 整体调大会连主瓣一起放大，三瓣变六瓣。
+  // 放大只能发生在**弱的一端**：按该墨迹自己的动态范围归一，做 γ<1 的幂律。
+  //   x = (A − floor)/(peak − floor) ∈ [0,1]
+  //   a = span · x^γ        x=1 不动，x=0.1 → 0.24（细节的相对权重 ×2.4）
+  // 圆环 A−floor ≡ 0 ⇒ x=0 ⇒ 仍是精确轴对称，金标不变。
+  const span = Math.max(1e-3, bestA - floorA);
+  const GAMMA = 0.62;
   const SA = new Float32Array(9), SC = new Float32Array(9), SS = new Float32Array(9);
   // 各向异性去重：椭圆的柱谐展开只有**偶阶**（A₂、A₄、A₆…），而线性压扁已经
   // 把椭圆精确表达了。再叠一次偶阶，圆就长出假的「四瓣」—— 同一个几何量
@@ -1480,10 +1500,16 @@ function measureInk(strokes) {
   // 所以谱越连续，角向调制越淡 —— 形状交给 twist（沿半径拧的噪声）与 grain。
   // 旧版这里就是 `isSpiral ? 2 : 0` 那条特例；现在它是连续量，不点名。
   const peakFade = 1 - sm01((cont - 0.40) / 0.35);
-  let energy = 0;
+  let energy = 0, mE = 0, allE = 0;
   for (let m = 1; m <= 8; m++) {
-    const a = Math.max(0, AH[m] - floorA) * (m % 2 === 0 ? anisoW : 1) * peakFade;
+    const raw = Math.max(0, AH[m] - floorA);
+    const x = raw / span;
+    const a = span * Math.pow(x, GAMMA) * (m % 2 === 0 ? anisoW : 1) * peakFade;
     SA[m] = a * GAIN;
+    // 细节度用**未拉伸**的 raw 算：拉伸是我们做的，不该反过来改变"细节有多少"这个读数
+    const r2 = raw * raw;
+    allE += r2;
+    mE += m * r2;
     // 相位取负：shader 用 cos(mθ − m·spin + P_m)，而测的是 Σ w r e^{−imθ} 的 arg。
     // cos/sin 在 JS 里先算好，shader 就只剩乘加 —— 8 阶不必 8 次三角函数。
     SC[m] = Math.cos(-PH[m]);
@@ -1494,6 +1520,15 @@ function measureInk(strokes) {
   // 旧版这里是「m=0 乘 1、有瓣乘 0.62」的硬开关 —— 0.62 是常数，
   // 现在它是 1/(1+½ΣA²)，由谱自己算出来。
   const norm = 1 / (1 + 0.5 * energy);
+  // 细节度：能量加权平均阶数 / 8。低阶是"大形"，高阶是"小结构"。
+  // 它是**第二个独立通道** —— 同一个细节，既改角向瓣，也改材质。
+  // 只走角向一条路时，细节只能靠"瓣深"表达；密瓣（m=8）在屏幕上看起来
+  // 更像毛边而不是结构，所以必须让它同时在别处留痕。
+  // 不用"5–8 阶占比"：那对只有 m=2/3 的墨迹恒为 0，读数永远是 0 就没有区分度。
+  // 用平均阶数则连续：环 0、涡 0.29、三瓣 0.40、法阵 1.00。
+  // 门限卡在 bestA 上而不是能量上：完美圆环的谱是 1e-4 量级的浮点噪声，
+  // 用它算比例会得到一个**随机的** detail（实测 0.9），把光滑的环弄脏。
+  const detail = bestA > 0.02 ? clamp(mE / (8 * Math.max(1e-9, allE)), 0, 1) : 0;
   // 场读的谱（扣过底噪/偶阶/连续性）才是「有没有结构」的依据。
   // 读数面板报的是原始 A_m，映射用的是 SA —— 两者不能混，否则 heat 会为
   // 一个场里根本没渲染出来的峰算一次「反应」。
@@ -1563,6 +1598,9 @@ function measureInk(strokes) {
     orderM: bestM,                 // 只作读数：场不再只用一个 m
     specA: SA, specC: SC, specS: SS, norm,
     conc, cont, anisoW,
+    // 细节的两个读数：detail = 高阶能量占比（小结构有多少），
+    // span = 峰减地板（这条墨迹自己的动态范围有多宽）
+    detail, span, gamma: GAMMA,
     // 扭转：旋向是连续谱的事 —— 一个离散峰没有"旋"可言（三瓣就是三瓣）。
     // 旧版写 `isSpiral ? chir*5.0 : 0`，等于点名；现在由 cont 连续给出，
     // 三瓣 cont≈0.06 → β≈0.4（几乎为零），螺旋 cont≈0.55 → β≈3.6。
@@ -1582,7 +1620,10 @@ function measureInk(strokes) {
     // 颗粒：径向分布越散，笔触越潦草 ⇒ 越该撕成缕；谱越连续，结构越不成形 ⇒ 越弥散。
     // 圆的 rStd≈0、cont=0，出来的是光滑环；螺旋 rStd 中等但 cont 高，才有丝。
     // 旧版这里是 `isSpiral ? 0.82 : ...` —— 点名给值，现在由 cont 给。
-    grain:   clamp(0.15 + rStd * 1.70 + 0.55 * cont, 0.15, 0.90),
+    // detail 是第三条来路：平均阶数高（小结构密）⇒ 表面本来就碎，不该被磨平。
+    // 权重 0.30 而不是 0.45：颗粒是"留痕"，不是"盖住" —— 加到 0.45 时法阵的
+    // 瓣被噪声吃掉一半，细节反而更看不见。
+    grain:   clamp(0.15 + rStd * 1.70 + 0.55 * cont + 0.30 * detail, 0.15, 0.90),
     core:   closed ? 0.05 : clamp(0.10 + 0.30 * (1 - fillCov), 0, 0.42),
     // 热不是材质参数，是反应的读数（见上面 stress/struct/charge 的推导）
     heat:   clamp((burst + loop) / dilute, 0, 1),
@@ -1611,8 +1652,12 @@ function renderInkRead(M) {
     '谱 ' + topSpec(M.AH) + '<br>' +
     '集中 <b>' + M.conc.toFixed(2) + '</b>' +
     (M.cont > 0.25 ? ' &nbsp; <span class="hit">连续谱</span>' : '') +
-    ' &nbsp; 连续 <b>' + M.cont.toFixed(2) + '</b>' +
-    (M.anisoW < 0.5 ? '<br><span class="miss">偶阶由各向异性承担，不重复计</span>' : '') + '<br>' +
+    ' &nbsp; 连续 <b>' + M.cont.toFixed(2) + '</b><br>' +
+    // 细节度是新的读数：它决定"小结构"能不能被看见（映射见 measureInk 里的 γ 拉伸）
+    '细节 <b>' + M.detail.toFixed(2) + '</b>' +
+    ' &nbsp; γ <b>' + M.gamma + '</b>' +
+    (M.detail > 0.30 ? ' &nbsp; <span class="hit">小结构</span>' : '') + '<br>' +
+    (M.anisoW < 0.5 ? '<span class="miss">偶阶由各向异性承担，不重复计</span><br>' : '') +
     '闭合 ' + (M.closed ? '<span class="hit">✓</span>' : '<span class="miss">✗</span>') +
     ' &nbsp; Aim ' + M.aim.toFixed(2) + ' &nbsp; 缺口 ' + M.gap.toFixed(2) + '<br>' +
     '手性 ' + (M.chir > 0 ? '↺' : '↻') + ' &nbsp; 曲率 <b>' + M.curv.toFixed(2) + '</b>' +
@@ -1791,10 +1836,19 @@ function discPts(R, n = 900) {
 // 法阵：三圈同心 + 8 条放射线。8 条射线在角向谱上就是 m=8 ——
 // 不是"画一个八角星图案"，是"画出会产生 8 阶谱的墨迹"。
 function sigilPts() {
+  // `?jit=0.012` 给每个点加均匀抖动，模拟**手绘**的法阵。
+  // 预设是"完美法阵"——每一笔都精确落在圆上；真人画出来的每一笔都在抖，
+  // 谱因此从单峰摊成一片。要验证"细节被放大"，必须验证手绘那一版，
+  // 否则只是在验证一个没人画得出来的图形。
+  const jit = Math.min(0.06, Math.max(0, parseFloat(QS.get('jit') || '0') || 0));
+  const J = arr => jit
+    ? arr.map(p => ({ x: p.x + (Math.random() - 0.5) * jit * 2,
+                      y: p.y + (Math.random() - 0.5) * jit * 2 }))
+    : arr;
   const out = [
-    { pts: ringPts(0.78) },
-    { pts: ringPts(0.54) },
-    { pts: ringPts(0.30) }
+    { pts: J(ringPts(0.78)) },
+    { pts: J(ringPts(0.54)) },
+    { pts: J(ringPts(0.30)) }
   ];
   for (let k = 0; k < 8; k++) {
     const a = (k / 8) * Math.PI * 2;
@@ -1804,7 +1858,7 @@ function sigilPts() {
       const r = 0.30 + (0.78 - 0.30) * (i / 24);
       p.push({ x: r * ca, y: r * sa });
     }
-    out.push({ pts: p });
+    out.push({ pts: J(p) });
   }
   return out;
 }

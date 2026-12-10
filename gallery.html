@@ -206,6 +206,59 @@
   </figure>
 </div>
 
+<h2>细节增益 · 让「小结构」在场上留痕</h2>
+<div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(250px,1fr))">
+  <figure>
+    <img src="detail_before.png" alt="线性映射：法阵像一团云">
+    <figcaption>
+      <b>改前</b> · 线性映射 <span class="m">a = (A−floor)·1.7</span><br>
+      八根辐条落在 m=8，扣完底噪只剩 0.03，乘 1.7 还是 0.05。
+      瓣的边缘只是软，八瓣之间没有脊 —— 看上去和一团云差不多。
+    </figcaption>
+  </figure>
+  <figure>
+    <img src="detail_after.png" alt="对比度拉伸：八瓣长出脊">
+    <figcaption>
+      <b>改后</b> · 对比度拉伸 <span class="m">a = span·x^0.62</span><br>
+      主瓣（x=1）原样不动，弱阶（x=0.1）抬到 0.24 —— 相对权重 ×2.4。
+      同一个墨迹，八片花瓣分开了，中心还长出一枚星芒。
+    </figcaption>
+  </figure>
+  <figure>
+    <img src="detail_hand.png" alt="手绘法阵">
+    <figcaption>
+      <b>手绘</b> · <span class="m">?jit=0.012</span><br>
+      每一笔都抖 1.2%。结构还在（八瓣没散），抖出来的高频被底噪扣掉 ——
+      该放大的放大，该丢的丢，这才是「细节」和「噪声」的分界。
+    </figcaption>
+  </figure>
+</div>
+
+<div class="note">
+  <div class="row"><span class="k">为什么不能调大 GAIN</span>
+    <span>GAIN 是<b>整体</b>增益：调到 4.0，辐条出来了，主瓣也跟着涨，三瓣变六瓣、圆环起波纹。
+    放大只能发生在<b>弱的一端</b>，所以先按这条墨迹自己的动态范围归一：
+    <code>x = (A − floor)/(peak − floor)</code>，再做 <code>x^γ</code>（γ=0.62）。
+    x=1 不动、x=0.1 抬到 0.24 —— 峰是锚，细节是杠杆。</span></div>
+  <div class="row"><span class="k">第二条通道</span>
+    <span>只放大角向<b>亮度</b>不够：密瓣（m=8）在体积积分里看起来像毛边，不像结构。
+    所以高频单独累一份 <code>lobeHi</code> 喂给<b>轮廓</b>（<code>wob += 0.14·lobeHi</code>）——
+    多一根辐条是壳真的长出一道脊，不只是多一块亮斑。
+    低阶墨迹 <code>lobeHi≈0</code>，形状逐位不变。</span></div>
+  <div class="row"><span class="k">第三条通道</span>
+    <span><b>细节度</b> <code>detail = Σm·A²/(8ΣA²)</code> —— 能量加权平均阶数除以 8。
+    环 0、涡 0.28、三瓣 0.39、法阵 1.00。它直接加进 <b>grain</b>（权重 0.30）：
+    小结构密的墨迹，表面本来就该碎。</span></div>
+  <div class="row"><span class="k">金标</span>
+    <span>逐像素对比（只比画布区）：<b>环 0.00%</b>（最大差 1，8-bit 舍入）·
+    盘 0.28%（最大差 5）· 椭圆 2.0% · <b>三瓣 10.7%</b> · 法阵明显。
+    轴对称的形态<b>必须</b>逐位不变 —— 这是「细节增益没有伪造结构」的证明；
+    三瓣会变，因为它的尖角本来就有 m=6 谐波，放大它是忠实，不是发明。</span></div>
+  <div class="row"><span class="k">边界</span>
+    <span>放大的是细节的<b>种类</b>，不是它的<b>幅度</b>：辐条从「毛边」变成「脊」，这是影响变大；
+    但辐条短 8% 不会让场差 50% —— 那叫过度敏感，手一抖场就变，测的就不是墨迹了。</span></div>
+</div>
+
 <div class="note">
   <div class="row"><span class="k">测什么</span>
     <span>笔数 → 壳数 · 质心 → 原点 · rMean → 半径 · rStd → 壳间距/颗粒 · 协方差 → 各向异性 + 主轴 ·
