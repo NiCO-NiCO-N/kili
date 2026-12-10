@@ -302,6 +302,42 @@
     是<b>这个形态有没有靠平均活着</b>。</span></div>
 </div>
 
+<h2>径向剖面 · 壳之间那一段终于能写出来了</h2>
+<div class="figure-wide">
+  <figure>
+    <img src="cmp_rd.png" alt="同一条墨迹，四种径向剖面">
+    <figcaption>
+      <b>同一条墨迹（涡）</b>，只换径向剖面。左上＝现状（三条等距高斯）· 右上＝火焰式连续衰减 ·
+      左下＝光球（中心单峰）· 右下＝烟（宽环）<br>
+      前两个是<b>原理上写不出来</b>的：高斯峰与峰之间一定是空的，所以「从中心一直衰减到 0」这条曲线不在
+      三高斯张成的空间里。加 <b>DCT8</b> 之后它在。
+    </figcaption>
+  </figure>
+</div>
+
+<div class="note">
+  <div class="row"><span class="k">为什么是扩基不是换基</span>
+    <span>先试过纯 DCT8（<code>tools/basis_test.py</code>，8 个目标剖面）：法阵从 15.4% <b>崩到 73.4%</b>、
+    环 77.6%。原因是 8 项 DCT 的最高频率半波长是 1/7≈0.14，够不着 0.045 宽的环。<br>
+    反过来纯高斯对火焰 33.6%、光球 14.8%。两者的强项<b>刚好互补</b>：
+    <b>锐峰归高斯，宽包络归 DCT</b>。合起来平均误差 25.1% → <b>7.5%</b>，
+    而且「已覆盖组 vs 未覆盖组」的落差从 <b>+7.2pp</b> 变成 <b>−4.7pp</b> —— <b>偏科消失</b>，
+    这才是「完备」的可测定义。</span></div>
+  <div class="row"><span class="k">手绘路径为什么恒为 0</span>
+    <span>试过从墨迹的径向直方图反推剖面：<b>否</b>。残差分不清「模型漏了质量」和「模型换了一种方式表达」
+    （Fill、螺旋的带）。实测盘被挖暗（−0.12 的 DC）、涡的双臂被冲淡 <b>21.5%</b> 的像素。<br>
+    所以 <code>uRDW</code> 在手绘路径上恒为 0 —— 关掉不是「乘 1」，shader 里
+    <code>if (uRDW &gt; 0.0)</code> 整段不进，<span class="hit">六个预设逐像素不变（0 diff / max 0）</span>。
+    它的正式来源是<b>拟合路径</b>：有体数据时系数由最小二乘给出，不需要「该不该开」这个判断。</span></div>
+  <div class="row"><span class="k">成本</span>
+    <span>1 次 <code>cos</code> + 8 次递推（切比雪夫），比原来 3 次 <code>exp</code> <b>还便宜</b>：
+    SwiftShader 96 步下，只画剖面 <b>30 fps</b>，三条高斯 <b>20 fps</b>，壳+DCT 同时开仍是 <b>20 fps</b>。</span></div>
+  <div class="row"><span class="k">沙盘</span>
+    <span><span class="m">?rd=0.352,0.442,0.171,0.067,0.018,-0.001,-0.011,-0.013,-0.013&amp;rdw=1&amp;rdo=1</span>
+    可以直接渲染任意剖面（<code>c_k</code> 是 DCT-II 系数，<code>rdo=1</code> 不吃壳）。
+    它只是调试后门 —— 系数一旦能手填，场就退回图案库了。</span></div>
+</div>
+
 <div class="note">
   <div class="row"><span class="k">测什么</span>
     <span>笔数 → 壳数 · 质心 → 原点 · rMean → 半径 · rStd → 壳间距/颗粒 · 协方差 → 各向异性 + 主轴 ·

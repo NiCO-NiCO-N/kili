@@ -488,6 +488,23 @@ uniform float uRho[3];
 uniform float uWidth[3];
 uniform float uWeight[3];
 uniform float uFill;
+/* 径向剖面谱：DCT-II 前 9 项（k=0..8），自变量 u = r / rOuter ∈ [0,1]。
+   为什么加这一维：三条等距高斯张成的空间只有「等宽、等距的三个峰」。
+   实测（tools/basis_test.py，8 个目标剖面）：
+       环 10.2%  法阵 15.4%  火焰 33.6%  光球 14.8%   平均 25.1%
+   其中火焰（从中心实心、连续衰减到 0）和光球（中心单峰 + 长尾）是
+   **原理上写不出来**，不是参数没调好 —— 高斯之间有缝，填不上。
+   加上 DCT8 之后同组目标 9.9% / 10.1% / 3.8% / 0.1%，平均 7.5%，
+   而且"已覆盖组 vs 未覆盖组"的落差从 +7.2pp 变成 −4.7pp —— 偏科消失。
+
+   注意是**扩基不是换基**：纯 DCT8 会把法阵从 15.4% 打到 73.4%（环 77.6%），
+   因为 k=7 的半波长是 1/7≈0.14，够不着 0.045 宽的环。锐峰归高斯，
+   宽包络归 DCT，两者分工。uRDW = 0 时整段不进去（金标：逐位不变）。 */
+uniform float uRD[9];
+uniform float uRDW;
+/* 沙盘开关：1 = 只渲染 DCT 剖面，不吃壳。用于把"三高斯画不出来的剖面"单独摆出来，
+   **只在 ?rd= 调试参数下为真**，正式路径永远是 0。 */
+uniform float uRDOnly;
 /* 角向谱：uSA[m] = A_m·GAIN，uSC/uSS[m] = cos P_m / sin P_m，m = 1..16（m=0 恒为 0）
    跨过法阵边界带走的是整条谱（§7.5），不是一个 m。
    旧版只传 orderM/amp/phase 三个数，等于把谱压成一个峰；连续谱（螺旋）
@@ -692,9 +709,15 @@ float fieldDensity(vec3 p, float grainAmt) {
   }
   float warp = (nLow - 0.5) * 2.0 * 0.055 * grainAmt;
 
+  // 角向：整条谱叠出来的起伏，平方后按 uNorm 归一。
+  // 提到循环外：它与 b 无关，逐壳重算只是白费；DCT 那一项也要用它。
+  float ang = max(1.0 + lobeS, 0.0);
+  ang = ang * ang * uNorm;
+
   float sum = 0.0;
   for (int b = 0; b < 3; b++) {
     if (b >= uShells) break;
+    if (uRDOnly > 0.5) break;
 
     float rho = uRho[b] * growR;
     // 生长中壳更厚更软：还没定型的壳是弥散的，定型后收成 0.052。
@@ -712,10 +735,6 @@ float fieldDensity(vec3 p, float grainAmt) {
     // Fill：壳剖面内外对称，所以"里面是满的"只能显式加（S33）
     if (r < r0) g = g + uFill * (1.0 - g);
 
-    // 角向：整条谱叠出来的起伏，平方后按 uNorm 归一
-    float ang = max(1.0 + lobeS, 0.0);
-    ang = ang * ang * uNorm;
-
     /* 极向：只留赤道附近那一层。带宽 w = 笔宽/ρ ⇒ 每壳的**垂直厚度恒等于笔宽**，
        和笔在纸上画出的粗细是同一个数。所以圆环成了平躺的薄环面，而不是球壳；
        半径越大，极向角越小，同一个 y 厚度对应更窄的 φ 带。
@@ -727,7 +746,38 @@ float fieldDensity(vec3 p, float grainAmt) {
       pol = exp(-pp * pp);
     }
 
+    // 角向：整条谱叠出来的起伏（已提到循环外）
     sum += uWeight[b] * g * ang * pol;
+  }
+
+  /* 径向包络（DCT8）：补上"高斯填不上的那一段"。
+     三高斯只能在 ρ0、ρ0+spread、ρ0+2spread 上放三个等宽的峰，
+     峰与峰之间一定是空的 ⇒ 火焰那种"从中心连续衰减到 0"写不出来。
+     这里加的是**同一个场的包络**：与壳共用 ang（角向结构）和极向门 pol。
+
+     自变量用 r/(growR·rOuter)：包络跟着魔法一起长大，不是外挂一个静止的球。
+     切比雪夫递推 1 次 cos 换 9 阶，成本和现在 3 次 exp 相当。
+     不做 max(0,·) 裁剪：剖面本来就有正有负（R = 墨迹直方图 − 高斯模型），
+     裁掉负的一半等于给它加一个常数底噪，整个包围球会蒙一层灰。
+     负的部分交给函数末尾的 max(sum, 0)：那里本来是空的，压成 0 才对。 */
+  if (uRDW > 0.0) {
+    float u = clamp(r / max(growR * rOuter, 0.05), 0.0, 1.0);
+    float cu = cos(3.14159265 * u);
+    float k0 = 1.0, k1 = cu;
+    float prof = uRD[0] * k0 + uRD[1] * k1;
+    for (int k = 2; k < 9; k++) {
+      float k2 = 2.0 * cu * k1 - k0;
+      prof += uRD[k] * k2;
+      k0 = k1;
+      k1 = k2;
+    }
+    float polE = 1.0;
+    if (uPenW > 0.0) {
+      float pw = uPenW / max(r, 0.02);
+      float pp = (phi - uPolPhi0) / pw;
+      polE = exp(-pp * pp);
+    }
+    sum += uRDW * prof * ang * polE;
   }
 
   // 空腔：按**柱半径**挖，不是球半径。球壳中心本来就空，挖球半径等于没挖；
@@ -935,7 +985,7 @@ function locs(p, names) {
 
 const U = locs(progScene, [
   'uRes','uTime','uCamPos','uCamBasis','uTanHalfFov',
-  'uShells','uRho','uWidth','uWeight','uFill',
+  'uShells','uRho','uWidth','uWeight','uFill','uRD','uRDW','uRDOnly',
   'uSA','uSC','uSS','uNorm','uTwist','uSpin','uSquash',
   'uHeat','uGrain','uCore','uHole','uPenW','uPolPhi0','uDensity','uExposure',
   'uAniso','uAxis',
@@ -991,6 +1041,21 @@ const P = {
   spread: 0.30,
   width: 0.052,
   fill: 0.05,
+  /* 径向剖面谱（DCT8）。手绘路径**恒为 0**，理由与 penW 相同但更硬：
+     笔在纸上画的是一条线，它的径向分布就是"一条线"，里面没有一个比特
+     关于"场在半径方向该有多厚"。所以任何从墨迹直方图反推剖面的做法
+     都是在编 —— 实测过，见 2026-12-10 的日志：
+     直方图残差对盘是 −0.12 的 DC（把实心的中心挖暗）、对涡是 0.21
+     （把双臂冲淡 21.5% 的像素）。残差分不清"模型漏了质量"和"模型换了
+     一种方式表达"（Fill、螺旋的带），所以它不能当驱动源。
+
+     它的正式来源是**拟合路径**：有体数据时系数由最小二乘给出，不需要
+     "该不该开"这个判断。离线已验：3 高斯对火焰 33.6%、光球 14.8%，
+     加 DCT8 后 3.8% / 0.1%，且"已覆盖组 vs 未覆盖组"的落差 +7.2pp → −4.7pp。
+     现在用 ?rd= 系数 & rdw=1 & rdo=1 可以把这条剖面单独渲染出来。 */
+  rd: new Float32Array(9),
+  rdW: 0.0,
+  rdOnly: 0.0,
   squash: 1.0,
   // 角向谱：A_m、cos P_m、sin P_m（m=1..16），全部由 measureInk 写入。
   // 参数表里没有「阶」这个数了 —— 场不是某个 m 的场，是整条谱的场。
@@ -1743,7 +1808,7 @@ function renderInkRead(M) {
     '键 <b>' + M.bond.toFixed(2) + '</b> &nbsp;' +
     '<span class="miss">生长 ' + M.sigma.toFixed(1) +
     '/s · 寿命 ' + M.life.toFixed(1) + 's</span><br>' +
-    '<span class="miss">未测：极向带宽（平面墨迹无 y）· 曝光 / 辉光（镜头）</span>';
+    '<span class="miss">未测：极向带宽 / 径向剖面（平面墨迹无 y、无体）· 曝光 / 辉光（镜头）</span>';
 }
 
 /* ---- 点火：把谱写进参数 ---- */
@@ -2182,6 +2247,9 @@ function frame(now) {
   gl.uniform1fv(U.uWidth, WID);
   gl.uniform1fv(U.uWeight, WGT);
   gl.uniform1f(U.uFill, P.fill);
+  gl.uniform1fv(U.uRD, P.rd);
+  gl.uniform1f(U.uRDW, P.rdW);
+  gl.uniform1f(U.uRDOnly, P.rdOnly);
   gl.uniform1fv(U.uSA, P.specA);
   gl.uniform1fv(U.uSC, P.specC);
   gl.uniform1fv(U.uSS, P.specS);
@@ -2435,6 +2503,20 @@ for (const k of IMAGE_KEYS) {
 // 它是调试后门而不是形态旋钮：penW 的正式来源是笔宽这个世界常数。
 if (QS.get('penw') !== null && !isNaN(parseFloat(QS.get('penw')))) {
   P.penW = Math.max(0, parseFloat(QS.get('penw')));
+}
+// ?rdw=0 —— 关掉径向剖面谱，用于金标对照（应当与加 DCT 之前逐位一致）。
+// 同样只是调试后门：正式权重由墨迹直方图与高斯模型的残差给出（fitRadial）。
+if (QS.get('rdw') !== null && !isNaN(parseFloat(QS.get('rdw')))) {
+  P.rdW = Math.max(0, parseFloat(QS.get('rdw')));
+}
+// ?rd=1,2,3,... —— 直接给 DCT 系数，配合 rdw=1 当剖面沙盘用。
+// 火焰式的连续衰减（前面平、后面掉）就靠这条手写——**只用于实测，
+// 不进面板**：真实路径上系数必须从墨迹拟合出来，手填就是编。
+if (QS.get('rd') !== null) {
+  const vs = QS.get('rd').split(',').map(parseFloat).filter(v => !isNaN(v));
+  for (let k = 0; k < 9; k++) P.rd[k] = vs[k] || 0;
+  if (QS.get('rdw') === null) P.rdW = 1.0;
+  if (QS.get('rdo') === '1') P.rdOnly = 1.0;
 }
 syncUI();
 markPreset(qp && PRESETS[qp] ? qp : null);
