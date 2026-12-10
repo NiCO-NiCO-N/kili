@@ -553,6 +553,46 @@ uniform int   uSteps;
 uniform float uGrow;
 uniform float uFade;
 
+/* 时间基（P3）：grow/fade 只能画「立刻升满 → 长平台 → 线性掉」这一族，
+   因为升段是指数、降段是直线、峰位只能在 L 上。所以
+     火焰「先升后降」、脉动「治愈/结界」、双峰「连锁爆炸」全都写不出来。
+
+   补法不是把 grow/fade 换掉，而是**在它上面叠一层加窗切比雪夫**：
+       env(s) = uFade + uTEW · s(1−s) · Σ_{k<12} uTE[k]·T_k(2s−1)
+       s = age / T_end ∈ [0,1]
+   窗 s(1−s) 让这一层在 s=0 与 s=1 恒为 0 —— 点火前、消散后都没有台阶，
+   于是「叠一层」不会破坏首尾。这就是径向 DCT8 的同一个手法（扩基不换基）。
+
+   12 项不是拍脑袋：8 项对 3 周期脉动只剩 23.8%，12 项 2.4%，16 项 1.7%。
+   12 是「够用」与「多一项就多 2 次乘加」的折中。
+   uTEW = 0 时整段不进去，与加时间基之前**逐位一致**（金标）。
+   系数由 tools/timebasis_joint.py 从目标曲线拟合；手绘路径恒关 —— 墨迹是静态的，
+   里面没有「这个魔法该活多久、该何时到峰」的任何信息（与 penW / rdW 同一条纪律）。 */
+uniform float uTE[12];
+uniform float uTEW;
+uniform float uTED;
+uniform float uTAge;
+
+/* ---- 流场（P4）：域扭曲 q ← q − F(q)·uFlW（逆流回溯，符号必须是减）----
+   四个原语，每个「幅度 + 尺度」两个数：
+     uFl[0] 射流 jet    —— 向上，底重顶轻，随高度变宽（锥形）
+     uFl[1] 环流 swirl  —— 绕 y 轴
+     uFl[2] 源   src    —— 球径向向外
+     uFl[3] 剪切 shear  —— 沿 x 的风，随高度增强
+   为什么是这四个，不是「源/汇/涡环/剪切」那套：
+     tools/flowbasis_test.py 实测，只给源/涡/剪切时火焰误差 96.94% ——
+     因为源的**方向场是 r̂，在赤道面没有竖向分量**，而火焰/烟/龙卷的
+     主分量都是竖向。加射流后 96.94% → 17.51%，龙卷 51.15% → 23.70%。
+     「看起来有物理含义的原语」和「能张成目标的那组原语」不是一回事，
+     这是整份 plan 的支点，在流场上第三次验证。
+   流场是**二阶量**（它作用在密度场上），所以验收不看「速度场像不像火焰」，
+   看「场被怎么动了」——见 tools/flowprobe.py。
+   uFlW = 0 时整段不进，与加流场之前**逐位一致**（金标）。
+   系数由拟合给，手绘路径恒关：墨迹是静态的，里面没有流速（与 penW/rdW/teW 同一条纪律）。 */
+uniform float uFl[4];
+uniform float uFlS[4];
+uniform float uFlW;
+
 const float BOUND = 1.22;
 
 /* ---- 噪声 ---- */
@@ -631,6 +671,41 @@ float fieldDensity(vec3 p, float grainAmt) {
     z1 *= uAniso;                                     // 沿短轴压缩
     q.x = ca * x1 - sa * z1;
     q.z = sa * x1 + ca * z1;
+  }
+
+  /* 流场（P4）：q ← q − F(q)·uFlW。必须在 aniso **之后** ——
+     aniso 是墨迹自己的形状（长短轴），流场是外面吹过来的，两者不可交换。
+     用标量写而不是 vec3 复合赋值：SwiftShader 上后者会编译失败（与 uAniso 同一处坑）。
+     uFlW = 0 时整段不进，与加流场之前逐位一致。 */
+  if (uFlW > 0.0) {
+    float frc = length(q.xz);
+    float fr0 = sqrt(frc * frc + q.y * q.y);
+    float fuy = clamp(q.y / 1.10, 0.0, 1.0);
+    float fx = 0.0, fy = 0.0, fz = 0.0;
+    // 射流：宽度随高度线性增长（锥形），强度底重顶轻
+    float sj = uFlS[0] * (1.0 + 1.2 * fuy);
+    fy += uFl[0] * exp(-frc * frc / (sj * sj)) * (1.0 - fuy);
+    // 环流：绕 y 轴。直接用 q.z/frc、q.x/frc 当环向单位向量，省一次 atan
+    float ss = uFlS[1] * (1.0 + 0.6 * fuy);
+    float av = uFl[1] * exp(-frc * frc / (ss * ss)) * (1.0 - fuy);
+    if (frc > 1e-4) {
+      fx += av * q.z / frc;
+      fz -= av * q.x / frc;
+    }
+    // 源：球径向向外（爆炸外扩）
+    float as = uFl[2] * exp(-fr0 * fr0 / (uFlS[2] * uFlS[2]));
+    float inv = 1.0 / max(fr0, 1e-4);
+    fx += q.x * inv * as;
+    fy += q.y * inv * as;
+    fz += q.z * inv * as;
+    // 剪切：沿 x 的风，随高度增强（把火焰吹歪）
+    fx += uFl[3] * q.y;
+    /* 采样点**逆流回溯**：q ← q − F·δ。
+       写 + 会让场朝 F 的反方向走（ρ'(q)=ρ(q+Fδ) 把 q0 的特征搬到 q0−Fδ），
+       实测就是「射流把场往下拽」—— 符号搞反在数值上完全看不出来。 */
+    q.x -= fx * uFlW;
+    q.y -= fy * uFlW;
+    q.z -= fz * uFlW;
   }
 
   float r = length(q);
@@ -801,7 +876,24 @@ float fieldDensity(vec3 p, float grainAmt) {
   if (grainAmt > 0.001) sum *= mix(1.0, wisp, grainAmt);
 
   // 存活度：uFade=1 时乘 1，逐位不变。衰减不是"关机"，场还在，只是不再发光。
-  sum *= uFade;
+  // 时间基（P3）：uTEW>0 时在上面叠一层加窗切比雪夫，补「先升后降 / 脉动 / 双峰」。
+  // 这一层可以为负 —— 峰与峰之间必须真的回到 0，所以末尾的 max(sum,0) 不是补丁，
+  // 是「谷」的实现。uTEW=0 时 env 严格等于 uFade，连加法都不做。
+  float env = uFade;
+  if (uTEW > 0.0) {
+    float ts = clamp(uTAge / max(uTED, 0.05), 0.0, 1.0);
+    float tx = 2.0 * ts - 1.0;
+    float e0 = 1.0, e1 = tx;
+    float prof = uTE[0] * e0 + uTE[1] * e1;
+    for (int k = 2; k < 12; k++) {
+      float e2 = 2.0 * tx * e1 - e0;
+      prof += uTE[k] * e2;
+      e0 = e1;
+      e1 = e2;
+    }
+    env += uTEW * ts * (1.0 - ts) * prof;
+  }
+  sum *= env;
 
   return max(sum, 0.0);
 }
@@ -989,7 +1081,9 @@ const U = locs(progScene, [
   'uSA','uSC','uSS','uNorm','uTwist','uSpin','uSquash',
   'uHeat','uGrain','uCore','uHole','uPenW','uPolPhi0','uDensity','uExposure',
   'uAniso','uAxis',
-  'uLight','uSteps','uGrow','uFade'
+  'uLight','uSteps','uGrow','uFade',
+  'uTE','uTEW','uTED','uTAge',
+  'uFl','uFlS','uFlW'
 ]);
 const UB = locs(progBlur, ['uTex', 'uTexel', 'uBright', 'uThresh']);
 const UC = locs(progComp, ['uScene', 'uBloom', 'uRes', 'uBloomAmt']);
@@ -1082,6 +1176,25 @@ const P = {
   // 于是锥形、双锥、真环面都成了基张成的空间里的一批系数（polbasis_test.py 2.0%/4.0pp）。
   penW: 0.0,
   polPhi0: 0.0,
+  /* 时间基（P3）：12 项加窗切比雪夫，在 grow/fade 之上叠一层包络。
+     **手绘路径默认关闭**（teW = 0），理由和 penW / rdW 一样：墨迹是静态的，
+     里面没有「这个魔法该活多久、该何时到峰」的信息。系数只能来自拟合路径
+     （tools/timebasis_joint.py：legacy 固定为默认时，火焰 81.2% → 4.0%，
+     脉动 92.2% → 2.4%，事件平均 20.3% → 3.7%）。 */
+  te: new Float32Array(12),
+  teW: 0.0,
+  teD: 1.0,
+  /* 流场（P4）：4 个原语的幅度 + 尺度。
+     **手绘路径默认关闭**（flW = 0），这是同一条纪律的第四次 ——
+     但这次的理由比前三次更彻底：墨迹是**静态**的，里面连速度都没有。
+     前三次（penW 极向、rdW 径向剖面、teW 时间）是「测不出来」，
+     这次是「不存在」。系数只能来自拟合路径（tools/flowbasis_test.py）。
+     尺度取 0.45/0.40/0.55/0.30：射流最宽（火焰的锥底）、环流次之、
+     源是球状的（爆炸）、剪切是线性的（没有尺度）。
+     注：前三个是"宽度"，第四个是"每单位高度的横向位移率"。 */
+  fl: new Float32Array(4),
+  flS: new Float32Array([0.45, 0.40, 0.55, 0.30]),
+  flW: 0.0,
   aniso: 1.0,
   axis: 0.0,
   density: 1.4,
@@ -2133,6 +2246,8 @@ const spell = {
   rest: 0.18    // 循环之间的停顿（别太长：消散完立刻重生才像呼吸，像闪烁就坏了）
 };
 let spellGrow = 1, spellFade = 1, spellAge = 1;
+// ?ted= —— 只给沙盘用：固定 T_end，让同一组系数在任何预设下都画出同一条包络。
+let teDOverride = null;
 
 // 单帧模式固定年龄，方便截"生长中"的图：?age=0.3
 // 不给 age 就停在**各自的峰值**（life×0.92）—— 六预设的 life 不同，
@@ -2181,6 +2296,9 @@ function tickSpell(dt) {
   spellFade = spellAge <= spell.life
     ? 1
     : Math.max(0, 1 - (spellAge - spell.life) / spell.fadeT);
+  // 时间基的自变量是 s = age / T_end，T_end = 一次事件的总时长。
+  // 用「寿命」而不是绝对秒数：同一个包络在任何 Bond 下都是同一条曲线。
+  P.teD = teDOverride !== null ? teDOverride : (spell.life + spell.fadeT);
 }
 
 function frame(now) {
@@ -2270,6 +2388,13 @@ function frame(now) {
   gl.uniform3f(U.uLight, 0.46, 0.78, 0.42);
   gl.uniform1f(U.uGrow, spellGrow);
   gl.uniform1f(U.uFade, spellFade);
+  gl.uniform1fv(U.uTE, P.te);
+  gl.uniform1f(U.uTEW, P.teW);
+  gl.uniform1f(U.uTED, P.teD);
+  gl.uniform1f(U.uTAge, spellAge);
+  gl.uniform1fv(U.uFl, P.fl);
+  gl.uniform1fv(U.uFlS, P.flS);
+  gl.uniform1f(U.uFlW, P.flW);
   gl.uniform1i(U.uSteps, Math.min(160, P.steps | 0));
 
   gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -2517,6 +2642,37 @@ if (QS.get('rd') !== null) {
   for (let k = 0; k < 9; k++) P.rd[k] = vs[k] || 0;
   if (QS.get('rdw') === null) P.rdW = 1.0;
   if (QS.get('rdo') === '1') P.rdOnly = 1.0;
+}
+// ?te=<12 个数>&tew=1&ted=2.95 —— 时间包络沙盘。
+// 和 ?rd= 一样只是后门：系数一旦能手填，时间行为就退回「编一个动画」。
+// 正式来源是拟合路径（tools/timebasis_joint.py 的残差拟合）。
+// 下面这四组数就是那个脚本的输出，用来截「同一墨迹、四种时间行为」的对比图。
+if (QS.get('te') !== null) {
+  const vs = QS.get('te').split(',').map(parseFloat).filter(v => !isNaN(v));
+  for (let k = 0; k < 12; k++) P.te[k] = vs[k] || 0;
+  if (QS.get('tew') === null) P.teW = 1.0;
+}
+if (QS.get('tew') !== null && !isNaN(parseFloat(QS.get('tew')))) {
+  P.teW = Math.max(0, parseFloat(QS.get('tew')));
+}
+if (QS.get('ted') !== null && !isNaN(parseFloat(QS.get('ted')))) {
+  teDOverride = Math.max(0.1, parseFloat(QS.get('ted')));
+}
+// ?fl=1,0,0,0&fls=0.45,0.4,0.55,0.3&flw=0.06 —— 流场沙盘。
+// 顺序是 射流 / 环流 / 源 / 剪切，fls 是各自尺度，flw 是总位移量。
+// 与 ?rd= / ?te= 同一条后门纪律：系数一旦能手填，场就退回「编一个形状」。
+// 正式来源是拟合路径（tools/flowbasis_test.py 的 4 旋钮 + 形状参数）。
+if (QS.get('fl') !== null) {
+  const vs = QS.get('fl').split(',').map(parseFloat).filter(v => !isNaN(v));
+  for (let k = 0; k < 4; k++) P.fl[k] = vs[k] || 0;
+  if (QS.get('flw') === null) P.flW = 0.06;
+}
+if (QS.get('fls') !== null) {
+  const vs = QS.get('fls').split(',').map(parseFloat).filter(v => !isNaN(v));
+  for (let k = 0; k < 4; k++) if (vs[k] > 0) P.flS[k] = vs[k];
+}
+if (QS.get('flw') !== null && !isNaN(parseFloat(QS.get('flw')))) {
+  P.flW = Math.max(0, parseFloat(QS.get('flw')));
 }
 syncUI();
 markPreset(qp && PRESETS[qp] ? qp : null);

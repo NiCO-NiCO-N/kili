@@ -1,0 +1,30 @@
+# 体数据：41³ = 1.4MB / 81³ = 10MB，33 个共 115MB。
+# 需要时用 tools/fluid3d.js 重跑（参数见 PLAN_basis.md 对应节），不入库。
+_shots/*.bin
+
+# 调参过程中一次性截的图。入库的只有两类：
+#   1) gallery.html 直接引用的成品图（根目录）
+#   2) _shots/ 下已成历史的过程图
+# 下面这些是一次性 scratch，不要进库。
+/_probe_*.png
+/_probe_*.txt
+/tmp_*.png
+/pol_*.png
+/p1_*.png
+/new_*.png
+/new2_*.png
+/jit_*.png
+/gold_*.png
+/chk_*.png
+/def_*.png
+/g_*.png
+/r_*.png
+/shift_*.png
+_shots/old_*
+_shots/gal_*
+_shots/perf*
+_shots/pf_*
+_shots/live_check.png
+_shots/p2b_live.png
+_shots/m390.png
+_shots/fluid_flame.png
