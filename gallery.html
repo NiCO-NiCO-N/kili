@@ -714,10 +714,61 @@
   <div class="row"><span class="k">但这个名字是过度承诺</span>
     <span>场仍然是 <code>ShellSum</code> 的 4 层同心壳 —— 无论怎么调 ρ0 / squash / spine，
     它只能是「一根弯的管」，不可能是「底部密、顶部散的火焰」。<br>
-    <b>要真羽流必须动剖面</b>（径向 3 高斯 + DCT8），而剖面是<b>拟合才有</b>的：
-    平面墨迹没有体，测不出 3D 径向分布。这一维的边界不在代码里，
-    在「墨迹是 2D 的」这个物理事实里。<br>
-    URL：<code>?p=羽流</code>（新增第 7 个预设）。</span></div>
+    <b>要真羽流必须动剖面</b>（径向 3 高斯 + DCT8）。<br>
+    URL：<code>?p=羽流</code>（新增第 7 个预设）。下一节把这件事做完。</span></div>
+</div>
+
+<h2>2D → 3D 剖面 · 信息其实一直在墨迹里</h2>
+<div class="note">
+  <div class="row"><span class="k">先承认上一节写错了一半</span>
+    <span>「平面墨迹没有体，测不出 3D 径向分布」—— <b>对的那一半</b>是：一笔画的横向密度是
+    <b>笔的横截面</b>，不是体积投影，Abel 反演出来的是笔。<b>错的那一半</b>是：
+    <b>外轮廓的宽度</b>是 2D 直接画出来的，而自相似羽流<b>只需要宽度</b>。</span></div>
+  <div class="row"><span class="k">Abel：单视角 + 轴对称 ⇒ 唯一</span>
+    <span>前提是 P5a/P5b 已经量过的那件事：场绕脊线轴对称（自然羽流 <span class="m">m1=m2=m3=0</span>，
+    横风场绕脊线后 <span class="m">m1</span> 从 <span class="m">44.4%</span> 掉到 <span class="m">2.6%</span>）。
+    此时一条视线上的投影与径向剖面之间是 <code>p(x)=2∫ρ r dr/√(r²−x²)</code>，<b>可逆</b>。<br>
+    <code>tools/abel_probe.py</code> 在真 3D 场上量：Abel 反演误差
+    <b>0.26–1.08%</b>（自然羽流）/ <b>0.46–0.65%</b>（横风绕脊线）；
+    而「从投影拟合 9 个系数」离「直接拟合 ρ 的上限」只差 <b>0.1–1pp</b>。
+    <span class="hit">信息没丢，丢的是「我们一直没解这个方程」。</span></span></div>
+  <div class="row"><span class="k">但必须拟合，不能直接反演</span>
+    <span>投影加 <span class="m">1%</span> 噪声：基拟合误差 <span class="m">1.75%</span>（系数漂 <span class="m">0.9%</span>），
+    直接 Abel 反演 <b><span class="m">11.1%</span></b>；<span class="m">3%</span> 噪声：<span class="m">3.36%</span> vs
+    <b><span class="m">54.7%</span></b>。<br>
+    Abel 是平滑算子，直接求逆会把 <code>1/√(r²−x²)</code> 的奇点放大成噪声 ——
+    横风场那张图里小 r 处的毛刺就是这个（L2 只有 0.5%，眼睛却看得见）。</span></div>
+  <img src="abel_proof.png" alt="上：自然羽流，Abel 反演与真值几乎重合；下：横风场绕脊线，小 r 处有毛刺"
+       style="max-width:100%;margin:14px auto 6px;display:block">
+  <div class="row"><span class="k">自相似坍缩：一条剖面 + 一个 b(y)</span>
+    <span>各高度的 <code>ρ(r,y)</code> 按自己的宽度归一后是不是同一条曲线？中位误差
+    <span class="m">11.1%</span>（自然羽流，顶部耗散把极差拉到 <span class="m">24.8%</span>）、
+    <b><span class="m">1.6%</span></b>（横风场）。<br>
+    ⇒ 3D 场不需要「9 个系数随高度变」，只需要 <b>f(u) 一条 + b(y) 一个函数</b>，
+    而 <code>b(y)</code> 恰好是 2D 墨迹的<b>轮廓宽度</b>。</span></div>
+  <div class="row"><span class="k">所以修法不是加系数，是换自变量</span>
+    <span><code>uRD</code> 是<b>全局</b>的 —— 每个高度长一个样，所以无论怎么调系数都只能画等粗的管。
+    P6 把剖面半径从球半径换成「按该高度宽度归一化的横向半径」：<br>
+    <code>rprof = r⊥ · bmax / b(su)</code>，<code>b(su) = uPB0 + uPB1·su</code>（与脊线同一个 u）。<br>
+    <code>b(y)</code> 来自<b>每高度带的二阶矩</b> —— P5b 已经在同一个循环里分带求重心，
+    加一项 <code>Σw·x²</code> 而已。<b>只用比值 b/bmax，所以绝对单位不重要</b>，
+    重要的是「顶比底宽几倍」，而这个量是墨迹画出来的。</span></div>
+  <div class="row"><span class="k">轴向密度也是测的，不是调的</span>
+    <span>自相似剖面对面积分：<code>M(y) = ρ_c(y)·b(y)²·∫f</code> ⇒ <b><code>ρ_c = M/b²</code></b>。
+    <code>M</code> 是每高度带的<b>墨量</b>，<code>b</code> 是刚测的宽度。<br>
+    对一笔等粗的竖画，<code>M</code> 恒定、<code>b</code> 变大 ⇒ <code>ρ_c ∝ 1/b²</code> ⇒ 越往上越淡 ——
+    这是<b>卷吸</b>该有的结果，不是手调的衰减曲线。</span></div>
+  <img src="plume_cmp.png" alt="左：pbW=0 等粗的管；右：pbW=1 底密顶散"
+       style="max-width:100%;margin:14px auto 6px;display:block">
+  <div class="row"><span class="k">实测与金标</span>
+    <span><code>?p=羽流</code>：宽度 <span class="m">0.33→0.70</span>（<b>×2.1</b>）、
+    密度 <b>↓3.7</b>（<code>1/b²</code> 预测 4.4，<code>M</code> 也在涨所以低一点）。
+    场景区 <span class="m">20.78%</span> 像素变化；六个既有形态逐像素 <b>0/522000</b>、<code>max=0</code>
+    （门控四条全不触发：<code>nBand≥4 &amp;&amp; 主轴&gt;60° &amp;&amp; 纵横比&gt;2.2 &amp;&amp; 宽度比&gt;1.5</code>）。<br>
+    沙盘：<code>?pb=0.20,0.18&amp;pbw=1</code>。<br>
+    <span class="miss">边界收窄成一句话：2D 丢的是<b>体内部</b>的径向分布（笔画尤其），不是<b>外轮廓</b>宽度。
+    所以 2D 能走到的极限是「宽度 + 轴向密度随高度变」，剖面<b>形状</b> f(u) 仍要么来自画浓度的墨迹，
+    要么来自拟合路径。</span></span></div>
 </div>
 
 <div class="note">

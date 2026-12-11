@@ -502,6 +502,38 @@ uniform float uFill;
    宽包络归 DCT，两者分工。uRDW = 0 时整段不进去（金标：逐位不变）。 */
 uniform float uRD[9];
 uniform float uRDW;
+/* 横向宽度 b(y)（P6）：把剖面自变量从球半径 r 换成「归一化横向半径」
+   r⊥·bmax/b(y)。b(y) = uPB0 + uPB1·su，su 与脊线同一个归一化坐标（墨迹 y/1.10）。
+
+   为什么必须有这一步：uRD 是**全局**的一条剖面，每个高度都长一个样 ⇒
+   无论系数怎么调，画出来的都只能是一根等粗的管。真羽流要的是
+   「底部细、顶部散」，而那不是剖面形状的问题，是**剖面的自变量**的问题：
+   自相似羽流满足 ρ(r⊥,y) = f(r⊥/b(y))，f 一条就够，随高度变的只有 b。
+   于是「9 个系数随高度变」这个不可能的要求，降成「1 个宽度随高度变」。
+
+   b(y) 从哪来 —— 墨迹的**轮廓宽度**。2D 画的就是侧视轮廓，
+   每高度带的横向离散度就是 b(y)/2，这是墨迹里本来就有的量
+   （P5b 已经在同一个循环里分带求重心，加一个二阶矩而已）。
+   一笔等宽的竖画 ⇒ b1≈0 ⇒ 就是一根柱；向上散开的笔 ⇒ b1>0 ⇒ 锥。
+   所以「墨迹是 2D 的」在这里不是障碍：丢掉的是**体内部**的径向分布，
+   不是**外轮廓**的宽度，而后者恰好是自相似律唯一需要的那一个数。
+
+   只压不胀：rprof = r⊥·bmax/b ≥ r⊥，所以场永远不会超出 rOuter，
+   BOUND=1.22 的包围球不用改（金标也不动）。uPBW=0 时 rprof=r，逐位不变。 */
+uniform float uPB0;
+uniform float uPB1;
+uniform float uPBW;
+/* 轴向密度 a(u)（P6b）：与宽度同一套坐标，乘在整条谱上。
+   自相似剖面 ρ(r⊥,y) = ρ_c(y)·f(r⊥/b(y)) 两边对面积分：
+       M(y) = ρ_c(y)·b(y)²·∫f   ⇒   ρ_c(y) = M(y) / b(y)²
+   M(y) 是**每高度带的墨量**（墨迹里直接有），b(y) 是上一段的宽度 ——
+   于是峰值密度不需要任何体积信息就能测出来。
+
+   对一笔等粗的竖画，M 恒定、b 变大 ⇒ ρ_c ∝ 1/b²，
+   自动得到「越往上越淡」—— 这正是卷吸（entrainment）该有的结果，
+   不是手调的衰减曲线。uPA1=0 时 a 恒为 1，逐位不变。 */
+uniform float uPA0;
+uniform float uPA1;
 /* 沙盘开关：1 = 只渲染 DCT 剖面，不吃壳。用于把"三高斯画不出来的剖面"单独摆出来，
    **只在 ?rd= 调试参数下为真**，正式路径永远是 0。 */
 uniform float uRDOnly;
@@ -750,6 +782,25 @@ float fieldDensity(vec3 p, float grainAmt) {
 
   float r = length(q);
 
+  /* 剖面半径（P6）：默认就是球半径 r。开了宽度剖面之后换成
+     「横向半径按该高度的宽度归一化」，于是同一套壳/剖面系数
+     在不同高度画出不同的物理粗细 —— 这才是「一根会张开的管」。 */
+  float rprof = r;
+  float ampY = 1.0;
+  if (uPBW > 0.0) {
+    float su = clamp(q.y / (1.10 * uSquash), -1.0, 1.0);
+    float bb = uPB0 + uPB1 * su;
+    float bm = uPB0 + abs(uPB1);
+    // 下限 40%：这不是防零，是防**外推**。线性 b(u) 是从墨迹占据的
+    // u∈[−0.78,0.78] 拟合出来的，外推到 |u|=1 会把张开量放大 1.28 倍，
+    // 实测直接给出 9.5 倍收窄 —— 底部缩成一根针，画面变成高脚杯。
+    // 真羽流的顶/底宽度比在 2–3 之间（模拟场实测 1.6，横风场 2.1），
+    // 所以 40% 的地板（最宽:最窄 = 2.5:1）比「信任外推」更接近物理。
+    rprof = length(q.xz) * (bm / max(bb, 0.40 * bm));
+    // 轴向密度：ρ_c ∝ M/b²。下限 15% 只防负值（拟合出的直线在端点会穿零）。
+    ampY = max(uPA0 + uPA1 * su, 0.15);
+  }
+
   float rOuter = max(uRho[2] + 3.0 * uWidth[0] + 0.04, 0.90);
   if (r > min(BOUND, rOuter)) return 0.0;
 
@@ -844,7 +895,7 @@ float fieldDensity(vec3 p, float grainAmt) {
     float wob = 1.0 + 0.17 * lobeS * 0.6 + 0.14 * lobeHi;
     float r0  = rho * wob + warp;
 
-    float x = (r - r0) / w;
+    float x = (rprof - r0) / w;
     float g = exp(-x * x * 1.35);
 
     // Fill：壳剖面内外对称，所以"里面是满的"只能显式加（S33）
@@ -876,7 +927,7 @@ float fieldDensity(vec3 p, float grainAmt) {
      裁掉负的一半等于给它加一个常数底噪，整个包围球会蒙一层灰。
      负的部分交给函数末尾的 max(sum, 0)：那里本来是空的，压成 0 才对。 */
   if (uRDW > 0.0) {
-    float u = clamp(r / max(growR * rOuter, 0.05), 0.0, 1.0);
+    float u = clamp(rprof / max(growR * rOuter, 0.05), 0.0, 1.0);
     float cu = cos(3.14159265 * u);
     float k0 = 1.0, k1 = cu;
     float prof = uRD[0] * k0 + uRD[1] * k1;
@@ -895,6 +946,10 @@ float fieldDensity(vec3 p, float grainAmt) {
     sum += uRDW * prof * ang * polE;
   }
 
+  // 轴向密度（P6b）：只在宽度剖面开启时非 1，且乘在**谱**上而不是乘在颜色上
+  // （亮度从来不在谱里 —— 这是 v8.5 那条纪律的又一次应用）。
+  if (uPBW > 0.0) sum *= ampY;
+
   // 空腔：按**柱半径**挖，不是球半径。球壳中心本来就空，挖球半径等于没挖；
   // 而压扁后的壳投影是实心盘，只有沿轴挖洞才能看见环。uHole=0 时逐位不变。
   // 过渡带必须窄：用 hole*0.55 起跳时，从 0.43 一路渐变到 0.78，
@@ -906,7 +961,7 @@ float fieldDensity(vec3 p, float grainAmt) {
   }
 
   // 核心：让"球"有本体，而不是一个空壳
-  sum += uCore * exp(-r * r * 7.0);
+  sum += uCore * exp(-rprof * rprof * 7.0);
 
   // 这里原来有一段 lean：sum *= 1 + 0.35*0.30*tanh(2.2*dot(q, (0.94,0.22,0.26)))
   // 已删。2D 里 lean 由 Aim 驱动（§24 轴 5），3D 里 aim 测得出却没有对应的场轴 ——
@@ -1124,7 +1179,8 @@ const U = locs(progScene, [
   'uLight','uSteps','uGrow','uFade',
   'uTE','uTEW','uTED','uTAge',
   'uFl','uFlS','uFlW',
-  'uSp','uSpW'
+  'uSp','uSpW',
+  'uPB0','uPB1','uPBW','uPA0','uPA1'
 ]);
 const UB = locs(progBlur, ['uTex', 'uTexel', 'uBright', 'uThresh']);
 const UC = locs(progComp, ['uScene', 'uBloom', 'uRes', 'uBloomAmt']);
@@ -1243,6 +1299,18 @@ const P = {
      真正让场变形的是后面两项。所以沙盘里一般只填曲率项。 */
   sp: new Float32Array(6),
   spW: 0.0,
+  /* 宽度剖面（P6）：b(y) = pb0 + pb1·su，su = 墨迹 y/1.10。
+     pb0 是**中高度**的半宽，pb1 是每单位 su 的张开量（有量纲，与 pb0 同）。
+     默认 0 ⇒ rprof = r，与加宽度剖面之前逐位一致。
+     与 rdW 的分工：rdW 决定「同一个 u 上密度怎么分布」（形状），
+     pb 决定「u 在物理空间里有多宽」（尺度随高度）。两者正交。 */
+  pb0: 0.0,
+  pb1: 0.0,
+  pbW: 0.0,
+  /* 轴向密度 a(u) = pa0 + pa1·u，由每高度带墨量 ÷ 宽度² 拟合（自相似律）。
+     默认 1/0 ⇒ 乘法不改变任何东西。 */
+  pa0: 1.0,
+  pa1: 0.0,
   aniso: 1.0,
   axis: 0.0,
   density: 1.4,
@@ -1755,9 +1823,13 @@ function measureInk(strokes) {
   for (const p of pts) { if (p.y < yLo) yLo = p.y; if (p.y > yHi) yHi = p.y; }
   const bH = Math.max(1e-6, (yHi - yLo) / NB);
   const bW = new Float64Array(NB), bX = new Float64Array(NB), bY = new Float64Array(NB);
+  // bXX：带内 x 的二阶矩。重心（一阶矩）给脊线，二阶矩给**宽度** b(y)（P6）。
+  // 同一个循环里多累加一项，没有额外遍历。
+  const bXX = new Float64Array(NB);
   for (const p of pts) {
     const k = Math.min(NB - 1, Math.max(0, Math.floor((p.y - yLo) / bH)));
     bW[k] += p.w; bX[k] += p.w * p.x; bY[k] += p.w * p.y;
+    bXX[k] += p.w * p.x * p.x;
   }
   const axisDeg = Math.abs(axisRaw * 180 / Math.PI);
   // 竖直柱的各向异性走 squash（拉伸 y），不走 aniso（压水平面）——
@@ -1797,6 +1869,78 @@ function measureInk(strokes) {
   }
   // 阈值 0.045：低于它是浮点噪声与采样不均（对称墨迹实测 ~1e-3）。
   const spineOn = spineAmp > 0.045 && anisoRaw > 1.25 && axisDeg > 60;
+
+  /* ---- 宽度剖面 b(u)（P6）：每高度带的横向离散度，加权线性拟合 ----
+     b(u) = pb0 + pb1·u，u = (带中心 y − cy)/1.10 —— 与脊线**同一个自变量**，
+     否则测量和渲染用的不是同一个 y 尺度（P5b 踩过这个坑）。
+     ×1.5 与 rhoSp 的 sqrt(l2)×1.5 同一约定：二阶矩 → 可见轮廓半宽。
+
+     注意 shader 里只用**比值** b/bmax，所以绝对单位不重要 ——
+     重要的是「顶比底宽几倍」。这也是为什么这一维能从 2D 测：
+     外轮廓宽度是墨迹直接画出来的，不需要任何体积信息。 */
+  const hw = new Float64Array(NB);
+  let nBand = 0, sW = 0, sU = 0, sUU = 0, sB = 0, sUB = 0;
+  for (let k = 0; k < NB; k++) {
+    if (bW[k] < 1e-9) continue;
+    const mu = bX[k] / bW[k];
+    hw[k] = Math.sqrt(Math.max(0, bXX[k] / bW[k] - mu * mu)) * 1.5;
+    const u = (bY[k] / bW[k] - cy) / 1.10;
+    sW += bW[k]; sU += bW[k] * u; sUU += bW[k] * u * u;
+    sB += bW[k] * hw[k]; sUB += bW[k] * u * hw[k];
+    nBand++;
+  }
+  let pb0 = 0, pb1 = 0;
+  let uLo = 0, uHi = 0;
+  const den = sW * sUU - sU * sU;
+  if (nBand >= 4 && Math.abs(den) > 1e-9) {
+    pb0 = (sB * sUU - sUB * sU) / den;
+    pb1 = (sW * sUB - sU * sB) / den;
+  }
+  // 墨迹实际占据的 u 区间：读数按**这个区间**算顶/底宽度比，
+  // 不按外推到的 |u|=1（外推会把张开量放大，读数就成了假的）。
+  for (let k = 0; k < NB; k++) {
+    if (bW[k] < 1e-9) continue;
+    const u = (bY[k] / bW[k] - cy) / 1.10;
+    if (u < uLo) uLo = u;
+    if (u > uHi) uHi = u;
+  }
+  const bAt = u => Math.max(pb0 + pb1 * u, 0.40 * (pb0 + Math.abs(pb1)));
+
+  /* ---- 轴向密度 a(u)（P6b）：ρ_c ∝ M/b² ----
+     M 是该带的墨量（bW），b 是该带的半宽（hw）。两者都在上面算好了。
+     归一化到**墨量加权均值 1**，所以 a 是「相对峰密度」，量纲 1。
+     等粗竖画：M 恒定、b 变大 ⇒ a ∝ 1/b² ⇒ 越往上越淡。
+     这不是手调的衰减曲线，是自相似律对面积分之后的恒等式。 */
+  let aRef = 1, saW = 0, wSum = 0;
+  for (let k = 0; k < NB; k++) {
+    if (bW[k] < 1e-9 || hw[k] < 1e-4) continue;
+    saW += bW[k] * (bW[k] / (hw[k] * hw[k]));
+    wSum += bW[k];
+  }
+  aRef = wSum > 0 ? saW / wSum : 1;
+  let pa0 = 1, pa1 = 0, dW = 0, dU = 0, dUU = 0, dA = 0, dUA = 0;
+  for (let k = 0; k < NB; k++) {
+    if (bW[k] < 1e-9 || hw[k] < 1e-4) continue;
+    const u = (bY[k] / bW[k] - cy) / 1.10;
+    const a = clamp(bW[k] / (hw[k] * hw[k]) / aRef, 0.02, 12);
+    dW += bW[k]; dU += bW[k] * u; dUU += bW[k] * u * u;
+    dA += bW[k] * a; dUA += bW[k] * u * a;
+  }
+  const den2 = dW * dUU - dU * dU;
+  if (nBand >= 4 && Math.abs(den2) > 1e-9) {
+    pa0 = (dA * dUU - dUA * dU) / den2;
+    pa1 = (dW * dUA - dU * dA) / den2;
+  }
+  pa0 = clamp(pa0, 0.10, 4);
+  pa1 = clamp(pa1, -pa0 + 0.15, pa0 - 0.15);
+  // 四条门：够高（不是横躺的图）、够细长（否则「宽」量的是图本身的大小）、
+  // 张开量显著。最后一条用**测量区间内的实际宽度比**（>1.5 倍），
+  // 不用斜率比值 —— 手绘墨迹的带内二阶矩有抖动，斜率对噪声敏感，
+  // 而顶/底宽度比是同一段数据两端的比较，稳得多。
+  const aspect = (yHi - yLo) / Math.max(2 * pb0, 1e-6);
+  const flareRatio = bAt(uHi) / Math.max(bAt(uLo), 1e-6);
+  const flareOn = nBand >= 4 && axisDeg > 60 && aspect > 2.2 && pb0 > 0.05 &&
+                  (flareRatio > 1.5 || flareRatio < 1 / 1.5);
 
   // 竖直柱的包围盒：横向半宽用协方差**小**特征值（垂直于主轴的离散度），
   // 纵向半长用墨迹的实际高度范围。
@@ -1997,6 +2141,10 @@ function measureInk(strokes) {
     // 脊线（P5b）：墨迹分高度带重心 → x(u) 二次多项式。z 恒 0（墨迹画在平面上）。
     // spineAmp 是**带中心处的最大偏移**，spineOn 是「竖直柱」门控。
     spine: sp, spineAmp, spineOn, axisDeg,
+    // 宽度剖面（P6）：b(u) = pb0 + pb1·u。flareOn 为假时 pbW=0 ⇒ rprof=r。
+    pb0, pb1, flareOn, pbLo: bAt(uLo), pbHi: bAt(uHi),
+    // 轴向密度（P6b）：a(u) = pa0 + pa1·u，ρ_c ∝ M/b²。
+    pa0, pa1, aLo: Math.max(pa0 + pa1 * uLo, 0.15), aHi: Math.max(pa0 + pa1 * uHi, 0.15),
     // 墨量只做**微调**：光学密度主要是成像参数（和 Heat/Grain 一样），
     // 让弧长把它推到 4.5 会让所有墨迹一起闷掉 —— 那是成像问题，不是形状问题。
     // 1.35 的底是对着"ang 归一化到 1"之后重新量的：之前 0.62 的角向系数
@@ -2055,6 +2203,17 @@ function renderInkRead(M) {
       ? '脊线 <b>' + M.spineAmp.toFixed(2) + '</b> &nbsp;<span class="hit">' +
         (M.spine[2] >= 0 ? '↷ 弯' : '↶ 弯') + '</span><br>'
       : '') +
+    // 宽度剖面：顶/底半宽比按**墨迹实际占据的 u 区间**算，不外推。
+    // 密度比同理（ρ_c ∝ M/b²，见 shader 里 uPA 的注释）。
+    (M.flareOn
+      ? '宽度 <b>' + (M.pbLo * 2).toFixed(2) + '→' +
+        (M.pbHi * 2).toFixed(2) + '</b> &nbsp;×' +
+        (M.pbHi / Math.max(M.pbLo, 1e-3)).toFixed(1) +
+        ' &nbsp;<span class="miss">密度 ' +
+        (M.aLo / Math.max(M.aHi, 1e-3) >= 1 ? '↓' : '↑') +
+        (Math.max(M.aLo, M.aHi) / Math.min(M.aLo, M.aHi)).toFixed(1) +
+        '</span><br>'
+      : '') +
     '覆盖 <b>' + M.fillCov.toFixed(2) + '</b>' +
     (M.hollow ? ' &nbsp; <span class="hit">空心</span>' : '') + '<br>' +
     '<hr>' +
@@ -2067,7 +2226,7 @@ function renderInkRead(M) {
     '键 <b>' + M.bond.toFixed(2) + '</b> &nbsp;' +
     '<span class="miss">生长 ' + M.sigma.toFixed(1) +
     '/s · 寿命 ' + M.life.toFixed(1) + 's</span><br>' +
-    '<span class="miss">未测：极向带宽 / 径向剖面（平面墨迹没有体，只有高度轴）· 曝光 / 辉光（镜头）</span>';
+    '<span class="miss">未测：极向带宽 / 径向剖面形状（笔画只有笔的横截面，没有体）· 曝光 / 辉光（镜头）</span>';
 }
 
 /* ---- 点火：把谱写进参数 ---- */
@@ -2099,6 +2258,12 @@ function ignite() {
   P.sp[0] = M.spine[0]; P.sp[1] = M.spine[1]; P.sp[2] = M.spine[2];
   P.sp[3] = 0; P.sp[4] = 0; P.sp[5] = 0;
   P.spW    = M.spineOn ? 1.0 : 0.0;
+  // 宽度剖面：只在测量判据成立时开。pb0 同时当 bmax 的基准（只用比值）。
+  P.pb0    = M.pb0;
+  P.pb1    = M.pb1;
+  P.pbW    = M.flareOn ? 1.0 : 0.0;
+  P.pa0    = M.pa0;
+  P.pa1    = M.pa1;
   P.density = M.density;
   P.grain   = M.grain;
   P.core    = M.core;
@@ -2580,6 +2745,11 @@ function frame(now) {
   gl.uniform1f(U.uFlW, P.flW);
   gl.uniform1fv(U.uSp, P.sp);
   gl.uniform1f(U.uSpW, P.spW);
+  gl.uniform1f(U.uPB0, P.pb0);
+  gl.uniform1f(U.uPB1, P.pb1);
+  gl.uniform1f(U.uPBW, P.pbW);
+  gl.uniform1f(U.uPA0, P.pa0);
+  gl.uniform1f(U.uPA1, P.pa1);
   gl.uniform1i(U.uSteps, Math.min(160, P.steps | 0));
 
   gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -2871,6 +3041,17 @@ if (QS.get('sp') !== null) {
 }
 if (QS.get('spw') !== null && !isNaN(parseFloat(QS.get('spw')))) {
   P.spW = Math.max(0, Math.min(1, parseFloat(QS.get('spw'))));
+}
+// ?pb=0.20,0.16&pbw=1 —— 宽度剖面沙盘：b(u) = pb0 + pb1·u。
+// 与 ?sp= / ?rd= 同一条后门纪律：手填只用于看形态，正式来源是墨迹分带二阶矩。
+if (QS.get('pb') !== null) {
+  const vs = QS.get('pb').split(',').map(parseFloat).filter(v => !isNaN(v));
+  P.pb0 = vs[0] || 0;
+  P.pb1 = vs[1] || 0;
+  if (QS.get('pbw') === null) P.pbW = 1.0;
+}
+if (QS.get('pbw') !== null && !isNaN(parseFloat(QS.get('pbw')))) {
+  P.pbW = Math.max(0, Math.min(1, parseFloat(QS.get('pbw'))));
 }
 syncUI();
 markPreset(qp && PRESETS[qp] ? qp : null);
