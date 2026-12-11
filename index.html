@@ -510,7 +510,7 @@ uniform float uFill;
    注意是**扩基不是换基**：纯 DCT8 会把法阵从 15.4% 打到 73.4%（环 77.6%），
    因为 k=7 的半波长是 1/7≈0.14，够不着 0.045 宽的环。锐峰归高斯，
    宽包络归 DCT，两者分工。uRDW = 0 时整段不进去（金标：逐位不变）。 */
-uniform float uRD[9];
+uniform float uRD[16];
 uniform float uRDW;
 /* 横向宽度 b(y)（P6）：把剖面自变量从球半径 r 换成「归一化横向半径」
    r⊥·bmax/b(y)。b(y) = uPB0 + uPB1·su，su 与脊线同一个归一化坐标（墨迹 y/1.10）。
@@ -973,7 +973,7 @@ float fieldDensity(vec3 p, float grainAmt) {
     float cu = cos(3.14159265 * u);
     float k0 = 1.0, k1 = cu;
     float prof = uRD[0] * k0 + uRD[1] * k1;
-    for (int k = 2; k < 9; k++) {
+    for (int k = 2; k < 16; k++) {
       float k2 = 2.0 * cu * k1 - k0;
       prof += uRD[k] * k2;
       k0 = k1;
@@ -1286,7 +1286,7 @@ const P = {
      "该不该开"这个判断。离线已验：3 高斯对火焰 33.6%、光球 14.8%，
      加 DCT8 后 3.8% / 0.1%，且"已覆盖组 vs 未覆盖组"的落差 +7.2pp → −4.7pp。
      现在用 ?rd= 系数 & rdw=1 & rdo=1 可以把这条剖面单独渲染出来。 */
-  rd: new Float32Array(9),
+  rd: new Float32Array(16),
   rdW: 0.0,
   rdOnly: 0.0,
   squash: 1.0,
@@ -1383,7 +1383,7 @@ const PRESETS = {
             exposure: 2.6, bloom: 1.7,
             cam: { yaw: 0.55, pitch: 1.30, dist: 3.05 } },
   '盘':   { ink: () => [{ pts: discPts(0.70) }],
-            exposure: 1.5, bloom: 1.5,
+            exposure: 1.15, bloom: 1.5,
             cam: { yaw: 0.72, pitch: 0.40, dist: 3.15 } },
   '三瓣': { ink: () => [{ pts: starPts(0.68, 3) }],
             exposure: 1.8, bloom: 1.5,
@@ -1409,7 +1409,7 @@ const PRESETS = {
   // 前面七个预设没有一个的剖面是「衰减」—— 所以 P8 之后「形状」这一维
   // 一直没东西可测。它把这维的 9 个 DCT 系数第一次变成可测量的。
   '焰':   { ink: emberPts,
-            exposure: 1.3, bloom: 1.6,
+            exposure: 1.05, bloom: 1.6,
             cam: { yaw: 0.72, pitch: 0.30, dist: 3.15 } }
 };
 
@@ -2067,7 +2067,7 @@ function measureInk(strokes) {
     /* ---- 剖面形状 f(u)：壳（窄峰）+ DCT8（连续包络）的**联合**最小二乘 ----
        到 P8 为止只读了「壳在哪个半径上」，形状还是壳的形状：高斯内外对称，
        所以「从中心连续衰减」写不出来，实心盘只能靠 Fill 硬填。
-       shader 里的第二个通道 uRD[9]（DCT8 余弦包络，加在壳上）一直在，
+       shader 里的第二个通道 uRD[16]（DCT 余弦包络，加在壳上）一直在，
        但系数从来没有测量来源。现在有了：ρ(r) 是 Abel 反演出来的
        （P6 在真 3D 场上验过 0.26–1.08%），「墨迹没有体数据」这个前提不成立了。
 
@@ -2086,7 +2086,7 @@ function measureInk(strokes) {
        解 12 未知数：正规方程 + Cholesky。岭只在对角加 trace×1e-6 ——
        壳与低阶余弦共线（都慢变），不加会把系数推到正负大数互相抵消。 */
     let rdOn = false;
-    let rdA = new Float64Array(9);
+    let rdA = new Float64Array(16);
     /* 门控：**角向结构强的墨迹不做 DCT**（bestA < 0.20）。
        理由不是保守，是前提：Abel 反演假设「场绕主轴轴对称」。三瓣是 m=3、
        法阵是 m=8 —— 它们的「径向剖面」是方位平均出来的伪量，沿尖角方向和
@@ -2095,7 +2095,20 @@ function measureInk(strokes) {
        「一团橙色」，而它的 ρ 重构误差 66%（本来只壳 94%，DCT 补的全是噪声）。
        法阵的 DCT 看着像改善（圈之间填了密度），但那些密度是 ρ 底噪。
        正确性优先：宁可少一个通道，不要一个「看着对、数是错」的通道。 */
-    if (!spineOn && bestA < 0.20) {
+    /* 门控两条：
+       ① 角向结构不能太强（bestA < 0.40）—— Abel 的前提是轴对称，
+          三瓣(m=3)/法阵(m=8) 的 ρ 是方位平均出来的伪量。
+       ② **壳抓到的窄峰数不能正好是 1**（n !== 1）。
+          这一条比 bestA 更要紧，是实测逼出来的：bestA 到 0.40 之后
+          三瓣(0.31) 和法阵(0.25) 同时放进来，法阵变清楚了、三瓣却从
+          「清晰四瓣」糊成「一团橙色」。区别在 ρ 的形状：
+            法阵 n=3（.30/.54/.78 三个窄峰）→ 壳已经抓住全部结构，
+                  DCT 只补峰与峰之间的底 ⇒ 补的是细节
+            三瓣 n=1（0.61 一个宽包络）→ 壳只抓到个大概，DCT 要去表达
+                  剩下的整个宽包络 ⇒ 与壳抢同一块形状，互相打架
+            盘/焰 n=0（没有窄峰）→ 壳退场，DCT 表达全部 ⇒ 分工干净
+          所以 n===1 是最坏的情况：两个模型都想表达同一条曲线。 */
+    if (!spineOn && bestA < 0.40 && n !== 1) {
       const RMIN = 0.10, RD = 0.90;
       let rmax0 = 0;
       for (let j = 0; j < NR; j++) if (xg[j] >= RMIN && rho[j] > rmax0) rmax0 = rho[j];
@@ -2133,9 +2146,9 @@ function measureInk(strokes) {
         /* ② 残差 → DCT8。分开解，不联合：壳与低阶余弦共线，联合解会让
            两者正负大数互相抵消（涡实测 Σ|c| = 11.6 而目标峰值 1 ⇒ 整片过曝）。
            分开之后 DCT 只被允许表达「壳表示不了」的那部分，天然有界。 */
-        const Md = new Float64Array(81), bd = new Float64Array(9);
-        const dc = new Float64Array(9), gv2 = new Float64Array(n);
-        let rows = 0;
+        const Md = new Float64Array(256), bd = new Float64Array(16);
+        const dc = new Float64Array(16), gv2 = new Float64Array(n);
+        let rows = 0, res0 = 0;
         for (let j = 0; j < NR; j++) {
           if (xg[j] < RMIN) continue;
           let shell = 0;
@@ -2145,31 +2158,56 @@ function measureInk(strokes) {
             shell += wgtA[i] * Math.exp(-1.35 * dx * dx);
           }
           const res = rho[j] / rmax0 - shell;
+          if (rows === 0) res0 = res;        // r=RMIN 处的残差，用来钉住 u=0
           // cos(kπu) 用 Chebyshev 递推，一次 cos 换 9 阶
           const u = Math.min(1, xg[j] / RD), cu = Math.cos(Math.PI * u);
           dc[0] = 1; dc[1] = cu;
           let p0 = 1, p1 = cu;
-          for (let k = 2; k < 9; k++) {
+          for (let k = 2; k < 16; k++) {
             const p2 = 2 * cu * p1 - p0;
             dc[k] = p2;
             p0 = p1; p1 = p2;
           }
-          for (let k2 = 0; k2 < 9; k2++) {
+          for (let k2 = 0; k2 < 16; k2++) {
             bd[k2] += dc[k2] * res;
-            for (let c3 = 0; c3 <= k2; c3++) Md[k2 * 9 + c3] += dc[k2] * dc[c3];
+            for (let c3 = 0; c3 <= k2; c3++) Md[k2 * 16 + c3] += dc[k2] * dc[c3];
           }
           rows++;
         }
+        /* 钉住 u=0：DCT 在中心的取值必须接上 r=RMIN 处的残差。
+           不加这一行，u < 0.11 那一段（r < 0.10，不参与拟合）靠高阶项自己
+           外推 —— cos(kπu) 在低 u 处变化最快，涡因此长出「暗洞 + 亮核」：
+           读数 0.35/0.10/0.00 明明是递减，画面中心却是个洞。
+           余弦在 u=0 处全等于 1，所以这一行的设计列就是 16 个 1，
+           等价于约束 Σc_k = res0。权重 4 相当于 4 行，够钉住但不主导拟合。 */
+        if (rows > 0) {
+          const wv = 4.0, ww = wv * wv;
+          for (let k2 = 0; k2 < 16; k2++) {
+            bd[k2] += ww * res0;
+            for (let c3 = 0; c3 <= k2; c3++) Md[k2 * 16 + c3] += ww;
+          }
+        }
         if (rows >= 13) {
           let tr = 0;
-          for (let k2 = 0; k2 < 9; k2++) { tr += Md[k2 * 9 + k2]; Md[k2 * 9 + k2] += 1e-6; }
-          // 岭：DCT 只拟合残差，但残差本身在端点可能陡 ⇒ 给一点点阻尼
-          for (let k2 = 0; k2 < 9; k2++) Md[k2 * 9 + k2] += (tr / 9) * 1e-3;
-          for (let k2 = 0; k2 < 9; k2++)
-            for (let c3 = k2 + 1; c3 < 9; c3++) Md[k2 * 9 + c3] = Md[c3 * 9 + k2];
-          const xc = cholSolve(Md, bd, 9);
+          for (let k2 = 0; k2 < 16; k2++) { tr += Md[k2 * 16 + k2]; Md[k2 * 16 + k2] += 1e-6; }
+          /* 正则用**二阶差分惩罚**（曲率惩罚），不用对角岭。
+             16 阶对一条平滑的 ρ 是过拟合：涡的读数 0.35/0.10/0.00 明明是
+             单调下降，对角岭 1e-3 压不住，画面在 r 方向长出「峰-谷-峰」
+             （中心一个核、中间暗、外面一个环）。剖面是**连续介质密度**，
+             它不该有高频振荡 —— 惩罚 Σ(c_{k+2} − 2c_{k+1} + c_k)² 正好表达
+             这件事，而且对低阶（衰减/平顶）几乎不罚。 */
+          const lam2 = (tr / 16) * 2e-2;
+          for (let kk = 0; kk + 2 < 16; kk++) {
+            const idx = [kk, kk + 1, kk + 2], vv = [1, -2, 1];
+            for (let a2 = 0; a2 < 3; a2++)
+              for (let b2 = 0; b2 < 3; b2++)
+                Md[idx[a2] * 16 + idx[b2]] += lam2 * vv[a2] * vv[b2];
+          }
+          for (let k2 = 0; k2 < 16; k2++)
+            for (let c3 = k2 + 1; c3 < 16; c3++) Md[k2 * 16 + c3] = Md[c3 * 16 + k2];
+          const xc = cholSolve(Md, bd, 16);
           if (xc) {
-            for (let k2 = 0; k2 < 9; k2++) rdA[k2] = xc[k2];
+            for (let k2 = 0; k2 < 16; k2++) rdA[k2] = xc[k2];
             rdOn = true;
           }
         } else if (n > 0) {
@@ -2193,7 +2231,7 @@ function measureInk(strokes) {
             const u = Math.min(1, xg[j] / RD), cu = Math.cos(Math.PI * u);
             v += rdA[0] + rdA[1] * cu;
             let q0 = 1, q1 = cu;
-            for (let k = 2; k < 9; k++) {
+            for (let k = 2; k < 16; k++) {
               const q2 = 2 * cu * q1 - q0;
               v += rdA[k] * q2;
               q0 = q1; q1 = q2;
@@ -2203,7 +2241,7 @@ function measureInk(strokes) {
           if (pv > 1e-9) {
             const sc = 1 / pv;
             for (let i = 0; i < n; i++) wgtA[i] *= sc;
-            for (let k = 0; k < 9; k++) rdA[k] *= sc;
+            for (let k = 0; k < 16; k++) rdA[k] *= sc;
           }
         }
       }
@@ -2647,7 +2685,7 @@ function ignite() {
      uRD 与壳在 shader 里是**相加**的两项，所以两边必须一起解 —— 分开解会让
      「壳已经表示过的峰」在 DCT 里再算一遍，亮度翻倍。 */
   P.rdW = (rdwForce >= 0) ? rdwForce : (M.sh.rdOn ? 1 : 0);
-  for (let k = 0; k < 9; k++) P.rd[k] = (P.rdW > 0.5) ? M.sh.rd[k] : 0;
+  for (let k = 0; k < 16; k++) P.rd[k] = (P.rdW > 0.5) ? M.sh.rd[k] : 0;
   /* Fill 是「壳剖面内外对称」的补丁：壳里面是空的，实心要靠它填。
      DCT 一旦表达了完整剖面（含内部），Fill 就是同一件事的粗糙版 —— 两者
      叠加会把内部抬到 2 倍。所以 rdW 开的时候 Fill 让位。 */
@@ -3443,7 +3481,7 @@ if (QS.get('rdw') !== null && !isNaN(parseFloat(QS.get('rdw')))) {
   rdwForce = Math.max(0, Math.min(1, parseFloat(QS.get('rdw'))));
   P.rdW = rdwForce;
   if (rdwForce < 0.5) {
-    for (let k = 0; k < 9; k++) P.rd[k] = 0;
+    for (let k = 0; k < 16; k++) P.rd[k] = 0;
     // ignite 可能已经因为默认开而把 fill 让位给 DCT 了；关掉时要还回去，
     // 否则 ?rdw=0 的盘会变成「没有 Fill 的壳」——金标就对不上了。
     if (ink.lastMeasure) P.fill = ink.lastMeasure.fill;
@@ -3454,7 +3492,7 @@ if (QS.get('rdw') !== null && !isNaN(parseFloat(QS.get('rdw')))) {
 // 不进面板**：真实路径上系数必须从墨迹拟合出来，手填就是编。
 if (QS.get('rd') !== null) {
   const vs = QS.get('rd').split(',').map(parseFloat).filter(v => !isNaN(v));
-  for (let k = 0; k < 9; k++) P.rd[k] = vs[k] || 0;
+  for (let k = 0; k < 16; k++) P.rd[k] = vs[k] || 0;
   if (QS.get('rdw') === null) P.rdW = 1.0;
   if (QS.get('rdo') === '1') P.rdOnly = 1.0;
 }

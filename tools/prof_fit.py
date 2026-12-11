@@ -126,7 +126,8 @@ def main():
         ps = 0.5 * (np.interp(xp, x, p) + np.interp(-xp, x, p))
         rho = np.maximum(abel_inv(xp, ps, r), 0.0)
         bestA = best_angle(strokes, c0)
-        gate = '开' if (bestA < 0.20 and name != '羽流') else '关'
+        # 门控与 index.html 一致：bestA < 0.40 且「壳抓到的窄峰数 ≠ 1」
+        gate = '开' if (bestA < 0.40 and name != '羽流') else '关'
 
         mask = r >= RMIN
         rm = rho[mask].max() if mask.any() else 0
@@ -134,7 +135,7 @@ def main():
             continue
         tgt = np.where(mask, rho / rm, 0.0)
 
-        pk = peaks_of(r, rho, thr=0.10)
+        pk = peaks_of(r, rho, thr=0.05)
         nSh = min(3, max(1, len(strokes)))
         keep = [] if name == '盘' else (pk[-nSh:] if pk else [])
         rhos = [k[0] for k in keep]
@@ -142,7 +143,7 @@ def main():
         S = (np.stack([gauss(r, rhos[i], wid[i]) for i in range(len(rhos))], 1)
              if rhos else np.zeros((NR, 0)))
         u = np.clip(r / RD, 0, 1)
-        D = np.stack([np.cos(i * np.pi * u) for i in range(9)], 1)
+        D = np.stack([np.cos(i * np.pi * u) for i in range(16)], 1)
 
         # ① 壳
         a_shell = nnls(S[mask], tgt[mask]) if rhos else np.zeros(0)
@@ -158,13 +159,26 @@ def main():
         e_joint = rel(np.maximum(A @ cj, 0)[mask], tgt[mask])
         csum_joint = float(np.abs(cj[len(rhos):]).sum())
 
-        # ③ 分开（壳 -> 残差 -> DCT）
+        # ③ 分开（壳 -> 残差 -> DCT）。与 JS **同一套**：正规方程 + 曲率惩罚 + 钉 u=0。
+        # 不用 lstsq/SVD —— 它给最小范数解，会把共线与过拟合都掩盖掉。
         res = np.where(mask, tgt - shell, 0.0)
-        cd, *_ = np.linalg.lstsq(D[mask], res[mask], rcond=None)
+        Md = D[mask].T @ D[mask]
+        tr = float(np.trace(Md))
+        lam2 = (tr / 16) * 2e-2          # 二阶差分惩罚：剖面是连续介质，不该有高频
+        v2 = np.array([1.0, -2.0, 1.0])
+        for kk in range(14):
+            Md[kk:kk + 3, kk:kk + 3] += lam2 * np.outer(v2, v2)
+        wv = 4.0                          # 钉 u=0：DCT 在中心的取值接上 r=RMIN 处的残差
+        Md += (wv ** 2) * np.ones((16, 16))
+        bd = D[mask].T @ res[mask] + (wv ** 2) * res[np.argmax(mask)] * np.ones(16)
+        Md[np.diag_indices(16)] += 1e-6
+        cd = np.linalg.solve(Md, bd)
         fit = np.maximum(shell + D @ cd, 0)
         e_sep = rel(fit[mask], tgt[mask])
         csum_sep = float(np.abs(cd).sum())
 
+        if len(rhos) == 1:
+            gate = '关(n=1)'
         print('    %-5s %4d %6.2f | %7.1f%% %7.1f%% | %8.2f %8.2f | %s'
               % (name, len(rhos), bestA,
                  100 * e_shell if e_shell == e_shell else -1,
