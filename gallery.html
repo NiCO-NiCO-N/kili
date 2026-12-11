@@ -805,6 +805,55 @@
     2D 墨迹说得不清楚（那是「源区」而不是「柱身」）。</span></span></div>
 </div>
 
+<h2>壳的位置 · 最重要的一直是「算」的</h2>
+<div class="note">
+  <div class="row"><span class="k">一句「缺最重要的部分」</span>
+    <span>到 P7 为止，径向谱、极向带、时间基、流场、脊线、宽度剖面、柱模式都有了 ——
+    七条自由度。但剖面（壳在哪个半径上）一直是三个公式：
+    <code>RHO[i] = ρ0 + i·spread</code>、<code>WID = width·(1 − 0.14i)</code>、
+    <code>WGT = [1.0, 0.78, 0.55]</code>。<b>画什么墨迹，场都是同一套三层等距壳。</b></span></div>
+  <div class="row"><span class="k">量出来有多错</span>
+    <span>环画 <span class="m">0.72</span> 一圈 → 场给 <span class="m">0.76 / 0.86 / 0.96</span>；
+    法阵画 <span class="m">0.30 / 0.54 / 0.78</span> → 场给 <span class="m">0.62 / 0.87 / 0.96</span>。
+    法阵「三圈」对「三圈」纯属碰巧 —— 位置上全错。<br>
+    根因：<code>ρ0 = rMean × 1.05</code> 用的是<b>到原点的平均距离</b>，而剖面要的是
+    <b>沿法向的支撑半径</b>。圆周上这两个量恰好相等，所以<b>环一直是对的</b>；
+    椭圆 (a = 0.82, b = 0.42) 的 rMean 是 0.61，法向峰在 0.42 —— <b>差 52%</b>。
+    这是「轴语义」坑的<b>第四次</b>同型错误。</span></div>
+  <div class="row"><span class="k">为什么这次能读</span>
+    <span>前提只有一条：<b>场绕主轴轴对称</b>（P5a 在场数据上量过，不是这里假设的）。
+    于是横向投影 <code>p(t)</code> 与径向剖面 <code>ρ(r)</code> 之间是 Abel 变换，<b>可逆</b>。
+    P6 已经验过反演误差 <span class="m">0.26–1.08%</span>，只是那时用它去反驳「剖面测不出」，
+    没有接回测量。<br>
+    <span class="miss">这和 2026-12-10 否掉的那条路不同：那条是拿<b>壳模型的残差</b>当 DCT 系数，
+    分不清「模型漏了质量」和「模型换了表达」；Abel <b>不经过壳模型</b>。</span></span></div>
+  <div class="row"><span class="k">读数（新）</span>
+    <span>环 <b>0.71</b>（墨迹 0.72）· 椭圆 <b>0.42</b>（半短轴）· 三瓣 <b>0.61</b> ·
+    <b>法阵 0.30 / 0.54 / 0.78</b>（墨迹 0.30 / 0.54 / 0.78）。<br>
+    厚度仍然<b>不测</b>：δ 的 Abel 峰宽被 bin 0.0096 与核 0.030 卡住，三个墨迹都读
+    <span class="m">0.02</span> —— 那是尺子的分辨率，不是笔宽。按纪律它继续是常量。</span></div>
+  <div class="row"><span class="k">门控三条</span>
+    <span>① <b>实心不用峰壳</b>（<code>fillCov &gt; 0.55</code>）：实心盘的 ρ 是平顶，
+    Abel 在端点 r≈Rmax 处有 1/√ 型发散，会凭空造出一个「最外层的环」。<br>
+    ② <b>取最外 <code>shells</code> 个峰</b>：三瓣 / 涡这类单笔墨迹在内侧还有结构，
+    但 shells=1 只有一层可放，该放外轮廓。<br>
+    ③ <b>柱模式不用</b>：羽流的壳半径已经由 <code>pbScale</code> 随高度缩放，再叠峰壳会打架。</span></div>
+  <div class="row"><span class="k">副产：洞必须比壳小</span>
+    <span>椭圆在新版里一度<b>全黑</b>：<code>hole = rMean × 0.88 = 0.534</code>，
+    而 Abel 读出的壳在 <span class="m">0.417</span> —— 洞比壳还大，场被挖空。
+    旧版之所以能看，是因为 <code>ρ0 = 0.638</code> 恰好比 0.534 大 0.10，只剩一圈薄边：
+    <b>两个都错的量互相抵消</b>，看起来像「空心椭圆」。约束改成渲染时现算
+    <code>hole = min(hole, 0.72·RHO[0])</code>；写进 <code>ignite</code> 会回不去
+    （<code>?shw=0</code> 时 hole 已经被改小，实测环差 11.4%）。</span></div>
+  <img src="shw_cmp.png" alt="上排：三层等距壳；下排：Abel 读出的峰位"
+       style="max-width:100%;margin:14px auto 6px;display:block">
+  <div class="row"><span class="k">金标与沙盘</span>
+    <span><code>?shw=0</code> 时七个预设逐像素 <b>0/348000、max=0</b>（与 P7 版本完全一致）。
+    开门时盘 / 羽流 <span class="m">0%</span>（门控生效），环 19.7%、三瓣 15.4%、涡 15.2%、
+    椭圆 7.5%、法阵 <span class="m">37.3%</span>。<br>
+    <code>?shw=0/1</code>；读数面板多一行「壳 n r … 权 …」。</span></div>
+</div>
+
 <div class="note">
   <div class="row"><span class="k">测什么</span>
     <span>笔数 → 壳数 · 质心 → 原点 · rMean → 半径 · rStd → 壳间距/颗粒 · 协方差 → 各向异性 + 主轴 ·

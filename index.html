@@ -440,6 +440,10 @@ const STILL = QS.get('still') === '1';
 // 声明必须在 applyMeasure 之前 —— applyPreset 在启动时就调 ignite，
 // 写到文件后面会撞 TDZ（let 还没初始化）。
 let cylForce = -1;
+// ?shw=0/1 —— 壳的位置/厚度/权重是否走 Abel 测量。默认按测量结果走。
+// 这条不是「新自由度」，是**改一个一直算错的量**：ρ0 用的是到原点的平均距离，
+// 而剖面要的是沿法向的支撑半径（椭圆上两者差 52%）。
+let shwForce = -1;
 
 /* 触屏判定：粗指针（手机/平板）或窄窗口。
    它只决定**预算与手势**，布局交给 CSS 媒体查询 —— 旋转屏幕时 CSS 自己会切，
@@ -1343,6 +1347,12 @@ const P = {
      默认 1/0 ⇒ 乘法不改变任何东西。 */
   pa0: 1.0,
   pa1: 0.0,
+  // 壳的位置/权重：由 Abel 反演写入（6.6）。shW=0 时走旧公式。
+  // 厚度（shWid）没有对应字段 —— 它仍然从 P.width 拿常量，因为测不出来。
+  shRho: new Float32Array(3),
+  shWgt: new Float32Array(3),
+  shN: 0,
+  shW: 0.0,
   aniso: 1.0,
   axis: 0.0,
   density: 1.4,
@@ -1902,6 +1912,112 @@ function measureInk(strokes) {
   // 阈值 0.045：低于它是浮点噪声与采样不均（对称墨迹实测 ~1e-3）。
   const spineOn = spineAmp > 0.045 && anisoRaw > 1.25 && axisDeg > 60;
 
+  /* ---- 6.6 壳的位置与厚度：横向投影的 Abel 反演 ----
+     补的是最有价值的那个缺口。在此之前：
+       RHO[i] = ρ0 + i·spread       ρ0 = rMean*1.05
+       WID[i] = width*(1 − 0.14i)   width = 0.052（常量）
+       WGT    = [1.0, 0.78, 0.55]   （常量）
+     三样都不是读的。ρ0 用**到原点的平均距离**，而剖面要的是**沿法向的支撑半径**——
+     圆周上这两个量恰好相等，于是环看起来一直是对的；椭圆 (a=0.82,b=0.42) 的
+     rMean 是 0.61 而法向峰在 0.42，ρ0 直接大 52%。这是「轴语义」坑的第四次同型错误：
+     前三次是 aniso 只有水平通道、ρ0=rMean 对竖直笔画、Fill 用绕原点扇区。
+
+     实测（tools/ink_prof.py，七个预设，把壳模型正向投影回 p(x) 比误差）：
+       环 61%→40%  椭圆 136%→35%  三瓣 92%→39%  羽流 110%→53%
+     做法：t = (p−c)·n̂（n̂ 是主轴法向）→ 高斯核密度 p(t) → Abel 反演 ρ(r)
+           → 取 ρ 的峰位当壳半径、峰宽当壳厚、峰高当壳权重。
+     Abel 的前提只有一条：场绕主轴轴对称。这条前提不是这里假设的，
+     是 P5a 在场数据上量过的（自然羽流绕轴 m1=m2=m3=0）。
+
+     为什么不用「壳模型残差当 DCT 系数」（2026-12-10 那条被否的路）：
+     残差分不清「模型漏了质量」和「模型换了一种表达」。Abel 不经过壳模型。 */
+  const sh = (() => {
+    const a1 = Math.cos(axisRaw), a2 = Math.sin(axisRaw);
+    const nx = -a2, ny = a1;                    // 主轴法向
+    const NR = 96, RM = 0.92, bw = RM / NR;
+    const hb = 0.030 / bw;                      // 核宽（bin 单位）
+    const pc = new Float64Array(NR);
+    for (const p of pts) {
+      const t = Math.abs(p.dx * nx + p.dy * ny) / bw;
+      if (t >= NR) continue;
+      const i0 = Math.max(0, Math.floor(t - 3 * hb));
+      const i1 = Math.min(NR - 1, Math.floor(t + 3 * hb));
+      for (let i = i0; i <= i1; i++) {
+        const dd = i + 0.5 - t;
+        pc[i] += Math.exp(-0.5 * dd * dd / (hb * hb));
+      }
+    }
+    const xg = new Float64Array(NR), rho = new Float64Array(NR);
+    for (let i = 0; i < NR; i++) xg[i] = (i + 0.5) * bw;
+    // ρ(r_j) = −(1/π)∫_r^∞ p'(x)/√(x²−r²) dx；核 ∫dx/√(x²−r²) = arcosh(x/r)。
+    // 用 asin 会把 x>r 的区间全裁成 0，反演直接归零 —— abel_probe.py 犯过一次。
+    for (let j = 0; j < NR; j++) {
+      const rj = Math.max(xg[j], 1e-6);
+      let acc = 0;
+      for (let k = 0; k < NR - 1; k++) {
+        const lo = Math.max(xg[k], rj), hi = xg[k + 1];
+        if (hi <= lo) continue;
+        acc += ((pc[k + 1] - pc[k]) / bw) * (Math.acosh(hi / rj) - Math.acosh(lo / rj));
+      }
+      rho[j] = Math.max(0, -acc / Math.PI);
+    }
+    // 峰：先平滑（±3 bin）。不平滑的话实心盘的 ρ 有 ±5% 的数值起伏，会检出假峰。
+    const S = 3, sm = new Float64Array(NR);
+    for (let j = 0; j < NR; j++) {
+      let s = 0, n = 0;
+      for (let k = -S; k <= S; k++) { const i = j + k; if (i >= 0 && i < NR) { s += rho[i]; n++; } }
+      sm[j] = s / n;
+    }
+    let smax = 0;
+    for (let j = 0; j < NR; j++) if (sm[j] > smax) smax = sm[j];
+    const pk = [];
+    /* 显著度窗口必须比峰本身宽。第一版取 ±S（±3 bin ≈ ±0.029），结果
+       窄峰的整个峰顶都落在窗口里 ⇒ sm[j]−lo ≈ 0 ⇒ 法阵的三个圈全被判成
+       「宽包络」排除掉。窗口取 ±10 bin（±0.096）：法阵的峰间距 0.24，
+       刚好容得下「峰 → 谷 → 下一个峰」；而实心盘是单调下降，±0.096 内
+       落差只有 2%，仍然被排除 —— 两边的判据同时成立。 */
+    const W = 10;
+    const EW = Math.min(W, NR - 1);
+    if (smax > 1e-12) {
+      for (let j = S; j < NR - S; j++) {
+        if (!(sm[j] >= sm[j - 1] && sm[j] > sm[j + 1])) continue;
+        if (xg[j] < 0.055) continue;            // r→0 是 Abel 的端点奇点，不是壳
+        let lo = sm[j];
+        for (let k = -EW; k <= EW; k++) {
+          const i = j + k;
+          if (k && i >= 0 && i < NR && sm[i] < lo) lo = sm[i];
+        }
+        // 窗口内没有明显的谷 ⇒ 是宽包络，不是壳（三瓣/盘/涡走这条）
+        if (sm[j] - lo < 0.25 * smax) continue;
+        pk.push({
+          r: xg[j],
+          a: sm[j] / smax,
+        });
+      }
+    }
+    pk.sort((p, q) => p.r - q.r);
+    /* 门控三条，每条都对应一个已经量过的反例：
+       ① 实心（fillCov > 0.55）不用峰壳。实心盘的 ρ 是平顶，Abel 在端点
+          r≈Rmax 处有 1/√ 型发散 ⇒ 会凭空读出一个「最外层的环」。
+          盘本来靠 Fill 填实，是对的；再叠两层峰壳只会变成「实心 + 两个亮边」。
+       ② 壳数取 clamp(笔数,1,3) 个**最外**的峰，不是最内的。三瓣/涡这类
+          单笔墨迹的 ρ 在内侧还有结构，但 shells=1 只有一层可放，
+          该放的是外轮廓（0.61/0.54），不是内侧那个（0.21/0.24）。
+       ③ 柱模式（羽流）的壳半径已由 pbScale 随高度缩放，再叠峰壳会打架。 */
+    const nShell = clamp(strokeCount, 1, 3);
+    const keep = (fillCov > 0.55) ? [] : pk.slice(Math.max(0, pk.length - nShell));
+    const n = keep.length;
+    const on = n >= 1 && !spineOn;
+    const rhoA = [0, 0, 0], wgtA = [0, 0, 0];
+    let amax = 0;
+    for (let i = 0; i < n; i++) amax = Math.max(amax, keep[i].a);
+    for (let i = 0; i < n; i++) {
+      rhoA[i] = clamp(keep[i].r, 0.06, 0.96);
+      wgtA[i] = amax > 1e-9 ? keep[i].a / amax : 1;
+    }
+    return { on, n, rho: rhoA, wgt: wgtA, nPk: pk.length };
+  })();
+
   /* ---- 宽度剖面 b(u)（P6）：每高度带的横向离散度，加权线性拟合 ----
      b(u) = pb0 + pb1·u，u = (带中心 y − cy)/1.10 —— 与脊线**同一个自变量**，
      否则测量和渲染用的不是同一个 y 尺度（P5b 踩过这个坑）。
@@ -2173,6 +2289,8 @@ function measureInk(strokes) {
     // 脊线（P5b）：墨迹分高度带重心 → x(u) 二次多项式。z 恒 0（墨迹画在平面上）。
     // spineAmp 是**带中心处的最大偏移**，spineOn 是「竖直柱」门控。
     spine: sp, spineAmp, spineOn, axisDeg,
+    // 壳的位置/厚度/权重：Abel 反演读出（见上面 6.6）
+    sh,
     // 宽度剖面（P6）：b(u) = pb0 + pb1·u。flareOn 为假时 pbW=0 ⇒ rprof=r。
     pb0, pb1, flareOn, pbLo: bAt(uLo), pbHi: bAt(uHi),
     // 轴向密度（P6b）：a(u) = pa0 + pa1·u，ρ_c ∝ M/b²。
@@ -2248,6 +2366,15 @@ function renderInkRead(M) {
       : '') +
     '覆盖 <b>' + M.fillCov.toFixed(2) + '</b>' +
     (M.hollow ? ' &nbsp; <span class="hit">空心</span>' : '') + '<br>' +
+    // 壳：Abel 反演读出来的位置/厚度/权重。这一行本身就是「剖面从墨迹来」的证据 ——
+    // 旧版这里只会显示 ρ0±spread 两个数，而那两个数对椭圆和法阵都是错的。
+    (M.sh.on && M.sh.n > 0
+      ? '壳 <b>' + M.sh.n + '</b> r ' +
+        M.sh.rho.slice(0, M.sh.n).map(v => v.toFixed(2)).join('/') +
+        ' <span class="miss">权 ' +
+        M.sh.wgt.slice(0, M.sh.n).map(v => v.toFixed(2)).join('/') +
+        '</span><br>'
+      : '<span class="miss">壳：无窄峰（宽包络）→ 走 ρ0+i·spread</span><br>') +
     '<hr>' +
     '热 <b>' + M.heat.toFixed(2) + '</b> &nbsp;' +
     '<span class="miss">应力 ' + M.stress.toFixed(2) +
@@ -2258,7 +2385,7 @@ function renderInkRead(M) {
     '键 <b>' + M.bond.toFixed(2) + '</b> &nbsp;' +
     '<span class="miss">生长 ' + M.sigma.toFixed(1) +
     '/s · 寿命 ' + M.life.toFixed(1) + 's</span><br>' +
-    '<span class="miss">未测：极向带宽 / 径向剖面形状（笔画只有笔的横截面，没有体）· 曝光 / 辉光（镜头）</span>';
+    '<span class="miss">未测：极向带宽 / 壳的厚度（Abel 峰宽被 bin 分辨率卡住，读到 0.02 是尺子的极限，不是笔宽）· 剖面形状 f(u) · 曝光 / 辉光（镜头）</span>';
 }
 
 /* ---- 点火：把谱写进参数 ---- */
@@ -2272,8 +2399,7 @@ function ignite() {
   P.width   = M.width;
   P.squash  = M.squash;
   P.fill    = M.fill;
-  P.hole    = M.hole;
-  // 整条谱一起过边界（§7.5）。不是"选一个 m"，是"把 8 阶都带上"。
+  P.hole    = M.hole;  // 整条谱一起过边界（§7.5）。不是"选一个 m"，是"把 8 阶都带上"。
   P.specA.set(M.specA);
   P.specC.set(M.specC);
   P.specS.set(M.specS);
@@ -2302,6 +2428,27 @@ function ignite() {
   P.pbW    = M.flareOn ? 1.0 : 0.0;
   P.pa0    = M.pa0;
   P.pa1    = M.pa1;
+  /* 壳的位置/厚度/权重：从 Abel 反演读（6.6）。在此之前它们是
+     ρ0+i·spread / width*(1−0.14i) / [1,0.78,0.55] —— 三样都是算的。
+     ?shw=0 强制回到旧公式，用于对照（此时画面应与上一版逐位一致）。 */
+  P.shW = (shwForce >= 0) ? shwForce : (M.sh.on ? 1 : 0);
+  // 有效壳数取 min(测到的峰数, shells)：峰比壳多时，多出来的没有通道可放。
+  const nSh = Math.min(M.sh.n, M.shells);
+  P.shN = P.shW > 0.5 ? nSh : 0;
+  for (let i = 0; i < 3; i++) {
+    P.shRho[i] = i < nSh ? M.sh.rho[i] : 0;
+    P.shWgt[i] = i < nSh ? M.sh.wgt[i] : 0;
+  }
+  /* 洞必须比壳小，否则整个场会被挖空。
+    这条约束不是补丁，是两个测量量之间本来就有的关系：hole 是「内圈有多空」，
+     壳是「墨在哪个半径上」，墨在洞里就没有场了。
+     椭圆是活证据：hole = rMean*0.88 = 0.534，而 Abel 读出的壳在 0.417 ——
+     洞比壳还大，画面直接全黑。旧版之所以能看，是因为 ρ0=0.638 恰好比 0.534
+     大 0.10，只剩一圈薄边。**两个都错的量互相抵消**，看起来像「空心椭圆」。
+
+     注意这不能在 ignite 里写死：ignite 可能先按测量跑一遍，之后 ?shw=0
+     才把 P.shW 改成 0 —— 那样 hole 已经被改小且回不去了（实测环差 11.4%）。
+     所以约束放在渲染循环里，每次由 RHO[0] 现算。 */
   P.density = M.density;
   P.grain   = M.grain;
   P.core    = M.core;
@@ -2733,9 +2880,16 @@ function frame(now) {
   BASIS[6] = fx; BASIS[7] = fy; BASIS[8] = fz;
 
   // 壳参数
+  /* P.shW > 0.5 时**位置与权重**来自测量（Abel 反演的峰），**厚度仍是常量**。
+     厚度测不出来的原因很具体：δ 的 Abel 峰宽被 bin 分辨率（0.0096）和核宽
+     （0.030）卡住，三个墨迹都读到 0.02 —— 那是尺子的分辨率，不是笔宽。
+     按「测不出的量就该是常量」的纪律，宽度继续用 P.width。 */
   for (let i = 0; i < 3; i++) {
-    RHO[i] = Math.min(0.96, P.rho0 + i * P.spread);
+    const use = P.shW > 0.5 && i < P.shN;
+    RHO[i] = use ? Math.min(0.96, P.shRho[i])
+                 : Math.min(0.96, P.rho0 + i * P.spread);
     WID[i] = Math.max(0.006, P.width * (1 - i * 0.14));
+    WGT[i] = use ? P.shWgt[i] : (i === 0 ? 1.0 : i === 1 ? 0.78 : 0.55);
   }
 
   /* --- pass 1：场 → HDR 纹理 --- */
@@ -2768,7 +2922,8 @@ function frame(now) {
   gl.uniform1f(U.uHeat, P.heat);
   gl.uniform1f(U.uGrain, P.grain);
   gl.uniform1f(U.uCore, P.core);
-  gl.uniform1f(U.uHole, P.hole);
+  gl.uniform1f(U.uHole, (P.shW > 0.5 && P.shN > 0 && P.hole > 0)
+                       ? Math.min(P.hole, 0.72 * RHO[0]) : P.hole);
   gl.uniform1f(U.uPenW, P.penW);
   gl.uniform1f(U.uPolPhi0, P.polPhi0);
   gl.uniform1f(U.uAniso, P.aniso);
@@ -3025,6 +3180,13 @@ for (const k of IMAGE_KEYS) {
 // 它是调试后门而不是形态旋钮：penW 的正式来源是笔宽这个世界常数。
 if (QS.get('penw') !== null && !isNaN(parseFloat(QS.get('penw')))) {
   P.penW = Math.max(0, parseFloat(QS.get('penw')));
+}
+// ?shw=0 —— 壳的位置/厚度/权重回到旧公式（ρ0+i·spread、常量宽、[1,.78,.55]）。
+// 这条是**金标对照**，因为默认已经改成从 Abel 反演读（见 measureInk 6.6）。
+if (QS.get('shw') !== null && !isNaN(parseFloat(QS.get('shw')))) {
+  shwForce = parseFloat(QS.get('shw')) > 0.5 ? 1 : 0;
+  P.shW = shwForce;
+  if (!shwForce) { P.shN = 0; }
 }
 // ?grain=0 —— 关掉噪声（域位移 + 丝缕），诊断「竖条纹是不是噪声揉出来的」。
 if (QS.get('grain') !== null && !isNaN(parseFloat(QS.get('grain')))) {
