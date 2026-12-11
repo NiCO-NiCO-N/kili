@@ -854,6 +854,52 @@
     <code>?shw=0/1</code>；读数面板多一行「壳 n r … 权 …」。</span></div>
 </div>
 
+<h2>剖面形状 · 通道一直在，缺的是系数从哪来</h2>
+<div class="note">
+  <div class="row"><span class="k">先说通道有没有</span>
+    <span>有一条：<code>uRD[9]</code>，DCT8 余弦包络，加在壳上。所以问题不是「缺一条通道」，
+    是「系数从来没有测量来源」——一直是 <code>?rd=</code> 手填，或者从拟合路径来。
+    先把基的能力量清楚（解析剖面，纯数学）：
+    <b>指数衰减 e<sup>−3r</sup> 2.1%</b> · <b>线性衰减 (1−u)² 1.5%</b> ·
+    多层 δ（.3/.54/.78）只壳 <b>0.0%</b>（DCT 系数全 ≈0 —— 分工是对的，不用叠）。
+    整条链（ρ → 拟合 → 正向投影回 p）重建 <span class="m">1.3–3.1%</span>。</span></div>
+  <div class="row"><span class="k">然后是系数：分开解，不联合</span>
+    <span>壳（宽 0.052 的高斯）和低阶余弦是<b>共线</b>的。12 个未知数一起解，解出来是
+    正负大数互相抵消：涡的 <code>Σ|c| = 11.6</code>，而目标峰值只有 <span class="m">1</span>，
+    渲染出来整片过曝成白。<br>
+    改成<b>分开解</b>：先解壳（正规方程 + 截负），再对<b>残差</b>解 DCT。
+    这从结构上禁止抵消 —— DCT 只被允许表达「壳表示不了」的那部分，天然有界。</span></div>
+  <div class="row"><span class="k">两个会让系数差 10 倍的坑</span>
+    <span>① <b>基的归一化必须固定</b>。原来用 <code>rOuter</code>（环 1.15 / 涡 1.13 / 法阵 1.16），
+    而拟合端和渲染端只要有一个用了别的数，基就整体缩放 ⇒ 同一笔墨迹解出的是另一组系数。
+    两边都改成字面 <code>0.90</code>（<code>rOuter</code> 仍然管裁剪）。<br>
+    ② <b>要归一化到剖面峰值 = 1</b>。三瓣解出的壳权重是 0.37，不归一化整场会暗 3 倍 ——
+    亮度归 Density / Heat 管，从来不在谱里。</span></div>
+  <div class="row"><span class="k">为什么拟合从 r ≥ 0.10 起</span>
+    <span>Abel 在 r→0 有端点奇点：法阵 ρ(0) = <span class="m">143</span>，是三个圈峰值的
+    <span class="m">10 倍</span>。拿它归一化，三圈只剩 0.1 —— 98% 的误差全在算这个假峰。
+    这不是裁数据，是「核在 r=0 发散」本身不含信息。</span></div>
+  <div class="row"><span class="k">门控：角向强的墨迹不做</span>
+    <span>Abel 的前提是<b>绕主轴轴对称</b>。三瓣是 m=3、法阵是 m=8 ——
+    它们的「径向剖面」是<b>方位平均出来的伪量</b>：沿尖角方向和沿凹角方向的真实剖面根本不同。
+    实测三瓣从「清晰四瓣」糊成「一团橙色」（ρ 重构误差 66%，DCT 补的全是底噪）。<br>
+    判据 <code>bestA &lt; 0.20</code>。法阵的 DCT 看着像改善（圈之间填了密度），但那是 ρ 的底噪 ——
+    <b>宁可少一个通道，不要一个「看着对、数是错」的通道</b>。</span></div>
+  <div class="row"><span class="k">新预设「焰」</span>
+    <span>前七个预设没有一个是「从中心连续衰减」的剖面，所以这一维一直没东西可测。
+    「焰」是一笔 <code>r = 0.74·u<sup>2.2</sup></code> 的螺旋（中心密、外稀）——
+    它的 ρ 是 <b>0.69 / 0.43 / 0.30</b> 的单调下降，而 <code>discPts</code>（u<sup>1</sup>）是平顶
+    0.83 / 0.84 / 0.87 / 0.58。同一条墨迹，只差剖面通道：</span></div>
+  <img src="prof_shape.png" alt="环 / 盘 / 焰：左 rdw=0（壳剖面），右 rdw=1（DCT8 拟合 ρ）"
+       style="max-width:100%;margin:14px auto 6px;display:block">
+  <div class="row"><span class="k">金标与沙盘</span>
+    <span><code>?shw=0&amp;rdw=0</code> 时七个预设逐像素 <b>0/348000、max=0</b>（回到 P7）。
+    默认：环 19.7%（DCT ≈ 0，几乎只是壳的变化）、盘 23.0%、涡 15.6%；
+    椭圆 / 三瓣 / 法阵 <b>与 P8 完全一致</b>（门控关掉了）。<br>
+    <code>?rdw=0/1</code>；读数面板多了「剖面 ρ(.2/.45/.7)」一行 —— 递减就是连续衰减，
+    平顶就是实心，多峰就是几层圈。</span></div>
+</div>
+
 <div class="note">
   <div class="row"><span class="k">测什么</span>
     <span>笔数 → 壳数 · 质心 → 原点 · rMean → 半径 · rStd → 壳间距/颗粒 · 协方差 → 各向异性 + 主轴 ·
@@ -908,7 +954,7 @@
     另有一个「循环」开关：它不调任何数值，只决定这个场是<b>一次事件</b>还是<b>一个持续存在的东西</b>。</span></div>
   <div class="row"><span class="k">怎么跑</span>
     <span>双击 <code>index.html</code>，或 <code>python -m http.server</code> 后打开。
-    URL 可带 <code>?p=环|盘|三瓣|涡|椭圆|法阵|羽流</code>、<code>?still=1</code>、<code>?scale=0.7</code>、
+    URL 可带 <code>?p=环|盘|三瓣|涡|椭圆|法阵|羽流|焰</code>、<code>?still=1</code>、<code>?scale=0.7</code>、
     <code>?age=0.3</code>（停在生长中的某一刻）；
     只允许覆盖<b>真正测不出的</b>参数（exposure/bloom/steps），形态、温度、时间轴都会被忽略。</span></div>
   <div class="row"><span class="k">手机上</span>

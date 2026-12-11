@@ -180,13 +180,16 @@ def peaks_of(x, p, thr=0.14, skip_zero=False):
         d2 = p[i + 1] - 2 * p[i] + p[i - 1]
         off = -d1 / d2 if abs(d2) > 1e-12 else 0.0
         xp = x[i] + off * (x[1] - x[0])
-        # 往两边走到谷（局部极小）或半高
         half = p[i] * 0.5
+        # 半高宽：从峰往两边**沿下降方向**走到 half。
+        # 第一版写成 p[L] <= p[L-1]（要求「不再下降」），等于一步都不走 ——
+        # 所有峰的半高宽都退化成地板值 0.012，看起来像「尺子的极限」，
+        # 其实是判据写反了。真实值：环 0.077、法阵单圈 0.03 量级。
         L = i
-        while L > 0 and p[L] > half and p[L] <= p[L - 1] + 1e-12:
+        while L > 0 and p[L] > half and p[L - 1] <= p[L]:
             L -= 1
         Rr = i
-        while Rr < len(p) - 1 and p[Rr] > half and p[Rr] <= p[Rr + 1] + 1e-12:
+        while Rr < len(p) - 1 and p[Rr] > half and p[Rr + 1] <= p[Rr]:
             Rr += 1
         wid = max(0.012, 0.5 * (x[min(Rr, len(x) - 1)] - x[max(L, 0)]))
         out.append((xp, wid, p[i] / p.max()))
