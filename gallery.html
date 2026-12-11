@@ -911,6 +911,15 @@
     0.83 / 0.84 / 0.87 / 0.58。同一条墨迹，只差剖面通道：</span></div>
   <img src="prof_shape.png" alt="环 / 盘 / 焰：左 rdw=0（壳剖面），右 rdw=1（DCT8 拟合 ρ）"
        style="max-width:100%;margin:14px auto 6px;display:block">
+  <div class="row"><span class="k">椭圆的暗：半径取了短轴</span>
+    <span>一直以为是曝光不够，其实是<b>轴语义坑的第五次</b>：Abel 反演给的是
+    <b>垂直于主轴</b>的支撑半径（椭圆 = 短轴 0.42），而场的球半径是<b>沿主轴</b>
+    那一个（长轴 0.82）。不补这一乘，场在三个方向全部小于墨迹的长轴
+    （x 0.42 · z 0.42/1.68 · y 0.42/2.01），体积只剩约 <span class="m">1/7</span> ——
+    所以怎么加曝光都像一个小球。<br>
+    修法：壳半径乘 <code>clamp(anisoRaw, 1, 2.2)</code>，读数同步乘（否则面板报
+    0.42 而场是 0.70，两边不是一把尺子）。实测椭圆 0.42 → <b>0.70</b>、
+    涡 0.54 → 0.62、环不变（aniso = 1）。</span></div>
   <img src="final8.png" alt="八个预设：环 / 盘 / 三瓣 / 涡 / 椭圆 / 法阵 / 羽流 / 焰"
        style="max-width:100%;margin:14px auto 6px;display:block">
   <div class="row"><span class="k">金标与沙盘</span>
