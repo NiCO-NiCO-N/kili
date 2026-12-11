@@ -632,6 +632,47 @@
     旋流 <span class="m">0.5</span> 直接跑到 <span class="m">9.3</span>（CFL 早爆了，但诊断不报错，只显示一个「有点大」的速度）。</span></div>
 </div>
 
+<h2>脊线 · 原点比基更值钱</h2>
+<div class="note">
+  <div class="row"><span class="k">先量一句没说清的话</span>
+    <span>上一节把横风的 <span class="m">34.5pp</span> 差距归因为「柱坐标原点选在轴上，而场偏心了」——
+    但这句只是推断，没量过。绕不同轴做 θ 分解，横风场的 <span class="m">m1</span> 从
+    <span class="m">44.4%</span>（绕轴，与上一轮记的 <span class="m">45.9%</span> 对得上）
+    掉到 <span class="m">8.4%</span>（绕整体重心）、<span class="m">2.6%</span>（绕脊线）。<br>
+    对照组是自然羽流：绕轴 <span class="m">3.2%</span>，把原点挪开反而单调变差到 <span class="m">994%</span> ——
+    所以这个度量本身可信，不是在自我印证。</span></div>
+  <div class="row"><span class="k">但误差口径先错了</span>
+    <span>换成真正要紧的那个数（速度场拟合误差）之后，先撞上的是<b>度量本身的错</b>：
+    同一个基、同一批点，绕轴 <span class="m">93.50%</span>、绕重心 <span class="m">78.28%</span>、
+    绕脊线 <span class="m">76.93%</span> —— 只值 <span class="m">16.6pp</span>，和 θ 模态说的 17 倍对不上。<br>
+    原因在源区：它是硬 Dirichlet 边界，速度是手按进去的（<span class="m">u=0.15</span> 的一个圆盘），
+    不是流场结构。把 <span class="m">y&lt;−0.70 且 r&lt;0.45</span> 那一小块排掉，
+    三个数变成 <span class="m">87.01% / 45.80% / 42.55%</span> ——
+    <b>原点值 <span class="m">44pp</span>，不是 16.6pp</b>。</span></div>
+  <div class="row"><span class="k">所以先怀疑度量</span>
+    <span>这是这条支线第三次「先错的不是模型，是尺子」：第一次是流场判据（一阶量 vs 二阶量），
+    第二次是轴对称假设（m4 网格伪影冒充物理），这次是源区把拟合误差吃掉了。
+    <b>只要一个区域的速度是手按进去的，它就不该进误差。</b></span></div>
+  <div class="row"><span class="k">剩下的 42% 是什么</span>
+    <span>绕脊线后 <span class="m">u_y</span>（竖向）是 <span class="m">89%</span> 的 <span class="m">m=0</span> ——
+    能拟合；<span class="m">u_r</span>（横向）是 <span class="m">85.7%</span> 的 <span class="m">m=1</span> ——
+    纯偶极。六旋钮基里每一列关于轴都是 <span class="m">m=0</span>，所以横向速度怎么挪原点都拟合不了。<br>
+    但排掉源区之后横向只占 <span class="m">6%</span> 能量（竖向占 <span class="m">91%</span>），
+    所以它不是主项。要补也就一条「带包络的横流」列，成本 <span class="m">2</span> 个数。</span></div>
+  <div class="row"><span class="k">shader 里加了什么</span>
+    <span>一句 <code>q.xz -= spine(u)</code>，二次多项式 <span class="m">6</span> 个数
+    （<code>uSp[6]</code> + 总开关 <code>uSpW</code>），位置在 aniso 之后、流场之前 ——
+    流场是<b>绕着这条脊线</b>吹的，要先搬原点再算 <code>F(q)</code>。<br>
+    <code>uSpW = 0</code> 时整段不进，无头 Edge 截图逐像素对比 <span class="m">0/270400 = 0.00%</span>（金标）。
+    沙盘 <code>?sp=0,0.25,-0.85,0,0,0&amp;spw=1</code>。</span></div>
+  <div class="row"><span class="k">为什么它现在看不出来</span>
+    <span>诚实说：<b>脊线在拟合路径值 <span class="m">44pp</span>，在现在的手绘场上只让 <span class="m">8–10%</span> 像素变形。</b>
+    因为手绘的场是「球心在原点的一层壳」，球没有高度轴可弯。<br>
+    横风场实测的脊线是 <span class="m">x(y)=0.442+0.035y−0.245y²</span> ——
+    常数项 <span class="m">0.442</span> 只是平移，对居中的场完全不可见，真正让场变形的只有后面两项。<br>
+    <b>所以这一维要值钱，得先有一个「羽流」形态的预置</b>（P5 的另一半），而不是给壳加一条脊线。</span></div>
+</div>
+
 <div class="note">
   <div class="row"><span class="k">测什么</span>
     <span>笔数 → 壳数 · 质心 → 原点 · rMean → 半径 · rStd → 壳间距/颗粒 · 协方差 → 各向异性 + 主轴 ·

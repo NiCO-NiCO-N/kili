@@ -593,6 +593,27 @@ uniform float uFl[4];
 uniform float uFlS[4];
 uniform float uFlW;
 
+/* ---- 脊线（P5）：把轴从一条竖直线换成随高度弯的曲线 ----
+   做法只有一句：q.xz -= spine(u)，二次多项式 6 个数。
+       spine_x(u) = uSp[0] + uSp[1]·u + uSp[2]·u²      u = q.y / 1.10
+       spine_z(u) = uSp[3] + uSp[4]·u + uSp[5]·u²
+   为什么值得加：横风把羽流吹歪之后，误差的大头根本不是「基不够」——
+   tools/spine_fit.py 同一个六旋钮基、同一批采样点、只挪原点：
+       绕轴 87.01% → 绕整体重心 45.80% → 绕脊线（分段）42.55%
+   （口径必须先排掉源区：源区是硬 Dirichlet，速度是手按进去的，算进误差会把
+    所有配置一起拉黑 —— 全采样点时这三个数是 93.50 / 78.28 / 76.93，
+    差别全被那块手按的圆盘吃掉了。）
+   二次只比分段差 2pp，但分段要 K 个 vec2 + 插值，二次是 6 个 float。
+   位置必须在 aniso 之后、流场之前：aniso 是墨迹自己的形状，脊线是场自己的走向，
+   而流场是**绕这条脊线**吹的，所以要先搬原点再算 F(q)。
+   uSpW = 0 时整段不进，与加脊线之前**逐位一致**（金标）。
+   手绘路径现在还用不上：脊线是墨迹「分高度带求重心」就能测的，
+   但现在的墨迹是 2D 的，没有高度轴 —— 所以这一维暂时只能走拟合。
+   （与 penW/rdW/teW/flW 的区别在于：那四个是墨迹里**没有**这个信息，
+     脊线是**有但还没有对应的输入**。要让它值钱，得先有一个羽流形态的预置。） */
+uniform float uSp[6];
+uniform float uSpW;
+
 const float BOUND = 1.22;
 
 /* ---- 噪声 ---- */
@@ -671,6 +692,17 @@ float fieldDensity(vec3 p, float grainAmt) {
     z1 *= uAniso;                                     // 沿短轴压缩
     q.x = ca * x1 - sa * z1;
     q.z = sa * x1 + ca * z1;
+  }
+
+  /* 脊线（P5）：q.xz -= spine(u)。必须在 aniso 之后、流场之前 ——
+     脊线是场自己的走向，流场是绕着这条脊线吹的，所以要先搬原点。
+     uSpW = 0 时整段不进，与加脊线之前逐位一致。 */
+  if (uSpW > 0.0) {
+    float su = clamp(q.y / 1.10, -1.0, 1.0);
+    float spx = uSp[0] + uSp[1] * su + uSp[2] * su * su;
+    float spz = uSp[3] + uSp[4] * su + uSp[5] * su * su;
+    q.x -= spx * uSpW;
+    q.z -= spz * uSpW;
   }
 
   /* 流场（P4）：q ← q − F(q)·uFlW。必须在 aniso **之后** ——
@@ -1083,7 +1115,8 @@ const U = locs(progScene, [
   'uAniso','uAxis',
   'uLight','uSteps','uGrow','uFade',
   'uTE','uTEW','uTED','uTAge',
-  'uFl','uFlS','uFlW'
+  'uFl','uFlS','uFlW',
+  'uSp','uSpW'
 ]);
 const UB = locs(progBlur, ['uTex', 'uTexel', 'uBright', 'uThresh']);
 const UC = locs(progComp, ['uScene', 'uBloom', 'uRes', 'uBloomAmt']);
@@ -1195,6 +1228,13 @@ const P = {
   fl: new Float32Array(4),
   flS: new Float32Array([0.45, 0.40, 0.55, 0.30]),
   flW: 0.0,
+  /* 脊线（P5）：二次多项式 6 个数 + 一个总开关。
+     默认 0 = 竖直轴，与加脊线之前逐位一致。
+     注意常数项（uSp[0]/uSp[3]）只是一个平移，对居中的场看不出来 ——
+     横风场的实测脊线 x(y)=0.442+0.035y−0.245y² 里，0.442 就是平移，
+     真正让场变形的是后面两项。所以沙盘里一般只填曲率项。 */
+  sp: new Float32Array(6),
+  spW: 0.0,
   aniso: 1.0,
   axis: 0.0,
   density: 1.4,
@@ -2395,6 +2435,8 @@ function frame(now) {
   gl.uniform1fv(U.uFl, P.fl);
   gl.uniform1fv(U.uFlS, P.flS);
   gl.uniform1f(U.uFlW, P.flW);
+  gl.uniform1fv(U.uSp, P.sp);
+  gl.uniform1f(U.uSpW, P.spW);
   gl.uniform1i(U.uSteps, Math.min(160, P.steps | 0));
 
   gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -2673,6 +2715,19 @@ if (QS.get('fls') !== null) {
 }
 if (QS.get('flw') !== null && !isNaN(parseFloat(QS.get('flw')))) {
   P.flW = Math.max(0, parseFloat(QS.get('flw')));
+}
+// ?sp=0.44,0.03,-0.25,0,0,0&spw=1 —— 脊线沙盘。
+// 六个数是 x 的二次系数 + z 的二次系数（u = y/1.10），spw 是总开关。
+// 上面那组就是横风场的实测脊线（tools/spine_fit.py 输出）。
+// 与 ?rd= / ?te= / ?fl= 同一条后门纪律：手填系数只用于看形态，
+// 正式来源是拟合（或墨迹的分高度带重心）。
+if (QS.get('sp') !== null) {
+  const vs = QS.get('sp').split(',').map(parseFloat).filter(v => !isNaN(v));
+  for (let k = 0; k < 6; k++) P.sp[k] = vs[k] || 0;
+  if (QS.get('spw') === null) P.spW = 1.0;
+}
+if (QS.get('spw') !== null && !isNaN(parseFloat(QS.get('spw')))) {
+  P.spW = Math.max(0, Math.min(1, parseFloat(QS.get('spw'))));
 }
 syncUI();
 markPreset(qp && PRESETS[qp] ? qp : null);
