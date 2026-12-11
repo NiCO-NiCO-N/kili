@@ -698,9 +698,17 @@ float fieldDensity(vec3 p, float grainAmt) {
      脊线是场自己的走向，流场是绕着这条脊线吹的，所以要先搬原点。
      uSpW = 0 时整段不进，与加脊线之前逐位一致。 */
   if (uSpW > 0.0) {
-    float su = clamp(q.y / 1.10, -1.0, 1.0);
-    float spx = uSp[0] + uSp[1] * su + uSp[2] * su * su;
-    float spz = uSp[3] + uSp[4] * su + uSp[5] * su * su;
+    // 除以 uSquash 是必须的：q.y 已经被 squash 压过（竖直柱 squash≈0.55），
+    // 直接用 q.y/1.10 会让脊线的自变量只有拟合时的一半多一点 ——
+    // 同一条 x(y)，测量和渲染用的不是同一个 u，弯的幅度凭空缩水。
+    // 拟合用的 u 是「墨迹的 y / 1.10」，这里必须回到同一个尺度。
+    float su = clamp(q.y / (1.10 * uSquash), -1.0, 1.0);
+    // 端点收回：偏移在 |su|→1 时衰减到 0。
+    // 不收的话，clamp 让偏移在两端变成常数，场就被切成一根**平顶柱**
+    // （实测截图里上下各一条水平硬边）—— 那是 clamp 的形状，不是场的形状。
+    float win = 1.0 - smoothstep(0.62, 0.86, abs(su));
+    float spx = (uSp[0] + uSp[1] * su + uSp[2] * su * su) * win;
+    float spz = (uSp[3] + uSp[4] * su + uSp[5] * su * su) * win;
     q.x -= spx * uSpW;
     q.z -= spz * uSpW;
   }
@@ -1271,7 +1279,13 @@ const PRESETS = {
             cam: { yaw: 0.72, pitch: 0.30, dist: 3.15 } },
   '法阵': { ink: sigilPts,
             exposure: 1.7, bloom: 1.5,
-            cam: { yaw: 0.50, pitch: 0.86, dist: 3.05 } }
+            cam: { yaw: 0.50, pitch: 0.86, dist: 3.05 } },
+  // 「羽流」不是新图案，是**第一个能测出脊线的墨迹**。
+  // 六个既有预设全是「以原点为中心的平面图形」，没有一个有高度轴可弯 ——
+  // 所以 P5a 的脊线在 demo 里一直看不见（沙盘里只能手填 ?sp=）。
+  '羽流': { ink: plumePts,
+            exposure: 2.0, bloom: 1.8,
+            cam: { yaw: 0.30, pitch: 0.12, dist: 5.10 } }
 };
 
 const SLIDERS = {
@@ -1724,6 +1738,76 @@ function measureInk(strokes) {
   const curv = pathLen > 1e-6 ? turnAbs / pathLen : 0;
   const chir = turnSign >= 0 ? 1 : -1;
 
+  // ---- 7.5 脊线：分高度带的 x 重心 ----
+  // 墨迹是平面上的 (x, y)；shader 里 u = q.y/1.10，脊线就是「x 随高度怎么弯」。
+  // 分 10 个高度带、每带算弧长加权的 x 重心，再减全局质心 —— 对称墨迹恒为 0。
+  //
+  // 为什么这是**第一个能走手绘路径**的扩基维度：
+  // penW/rd/te/fl 都要「体」，平面墨迹没有；脊线只要「一串带高度标签的点」，
+  // 平面墨迹正好有。这也是 P5a 只能在拟合路径值 44pp、在 demo 里看不见的原因 ——
+  // 那时脊线是沙盘手填的常数，没有任何墨迹能产出它。
+  //
+  // 门控（重要）：只有「竖直拉长的柱」才有「沿高度弯」这回事。
+  // 圆/盘/法阵/螺旋的 anisoRaw≈1、椭圆的轴沿 x —— 它们都不该测出脊线，
+  // 否则一次「补维度」会顺手改掉六个既有形态的画面（金标就废了）。
+  const NB = 10;
+  let yLo = 1e9, yHi = -1e9;
+  for (const p of pts) { if (p.y < yLo) yLo = p.y; if (p.y > yHi) yHi = p.y; }
+  const bH = Math.max(1e-6, (yHi - yLo) / NB);
+  const bW = new Float64Array(NB), bX = new Float64Array(NB), bY = new Float64Array(NB);
+  for (const p of pts) {
+    const k = Math.min(NB - 1, Math.max(0, Math.floor((p.y - yLo) / bH)));
+    bW[k] += p.w; bX[k] += p.w * p.x; bY[k] += p.w * p.y;
+  }
+  const axisDeg = Math.abs(axisRaw * 180 / Math.PI);
+  // 竖直柱的各向异性走 squash（拉伸 y），不走 aniso（压水平面）——
+  // 见 M 对象里的说明。所以脊线**不需要**再做 aniso 预变换：spineOn 时 aniso=1。
+  const anisoC = clamp(anisoRaw, 1.0, 2.8);
+  // 加权最小二乘解 x_rel(u) = sp[0] + sp[1]·u + sp[2]·u²，u 与 shader 同尺度
+  let S0 = 0, S1 = 0, S2 = 0, S3 = 0, S4 = 0, T0 = 0, T1 = 0, T2 = 0;
+  for (let k = 0; k < NB; k++) {
+    if (bW[k] < 1e-9) continue;
+    const u = (bY[k] / bW[k] - cy) / 1.10;
+    const xr = bX[k] / bW[k] - cx;
+    const w = bW[k], u2 = u * u;
+    S0 += w; S1 += w * u; S2 += w * u2; S3 += w * u2 * u; S4 += w * u2 * u2;
+    T0 += w * xr; T1 += w * xr * u; T2 += w * xr * u2;
+  }
+  // 3×3 克拉默法则；加一点对角正则，避免带数少于 3 时矩阵奇异
+  const reg = 1e-9 * Math.max(1, S0);
+  const A00 = S0 + reg, A01 = S1, A02 = S2, A11 = S2 + reg, A12 = S3, A22 = S4 + reg;
+  const detS = A00 * (A11 * A22 - A12 * A12)
+             - A01 * (A01 * A22 - A12 * A02)
+             + A02 * (A01 * A12 - A11 * A02);
+  const sp = [0, 0, 0];
+  if (Math.abs(detS) > 1e-12) {
+    const iv = 1 / detS;
+    sp[0] = (T0 * (A11 * A22 - A12 * A12) - A01 * (T1 * A22 - A12 * T2) + A02 * (T1 * A12 - A11 * T2)) * iv;
+    sp[1] = (A00 * (T1 * A22 - A12 * T2) - T0 * (A01 * A22 - A12 * A02) + A02 * (A01 * T2 - T1 * A02)) * iv;
+    sp[2] = (A00 * (A11 * T2 - T1 * A12) - A01 * (A01 * T2 - T1 * A02) + T0 * (A01 * A12 - A11 * A02)) * iv;
+  }
+  // 幅度用**带中心处的最大偏移**，不用系数大小 —— 系数会被 u 的量纲放大，
+  // 同一个形状换个归一化尺度就会得到完全不同的「幅度」，那不叫幅度。
+  let spineAmp = 0;
+  for (let k = 0; k < NB; k++) {
+    if (bW[k] < 1e-9) continue;
+    const u = (bY[k] / bW[k] - cy) / 1.10;
+    const v = Math.abs(sp[0] + sp[1] * u + sp[2] * u * u);
+    if (v > spineAmp) spineAmp = v;
+  }
+  // 阈值 0.045：低于它是浮点噪声与采样不均（对称墨迹实测 ~1e-3）。
+  const spineOn = spineAmp > 0.045 && anisoRaw > 1.25 && axisDeg > 60;
+
+  // 竖直柱的包围盒：横向半宽用协方差**小**特征值（垂直于主轴的离散度），
+  // 纵向半长用墨迹的实际高度范围。
+  // 这是 P5b 的第二处缺口：ρ0 一直用 rMean（2D 全半径），对平面图形是对的，
+  // 但对竖直长笔画，rMean 里绝大部分是「纵向距离」，于是场被画成一个球。
+  // 正确的关系是「场横向 = 墨迹横向、场纵向 = 墨迹纵向」——
+  // 也就是 squash = 横向半宽 / 纵向半长（squash 的语义就是 q.y 的缩放）。
+  const rhoSp = clamp(Math.sqrt(l2) * 1.5, 0.13, 0.45);
+  const halfH = Math.max(0.25, (yHi - yLo) * 0.5);
+  const squashSp = clamp(rhoSp / halfH, 0.20, 1.0);
+
   // ---- 8. 映射到参数（每一项都写清为什么是这个系数） ----
   // 阈值 0.18 只用来区分「有结构 / 没结构」，不挑阶 —— 挑阶交给整条谱。
 
@@ -1862,7 +1946,8 @@ function measureInk(strokes) {
     // 让"画多大，场就多大"：墨迹归一化半径 1 = 屏幕短边一半。
     // 系数取 1.05 而不是 1.22 —— 1.22 时法阵（rMean 0.79）的 ρ0 到 0.96，
     // 加上壳间距直接顶出包围球被裁。宁可场比墨迹略小，也不要缺一块。
-    rho0:   clamp(rMean * 1.05, 0.15, 0.80),
+    // 竖直柱用横向半宽（见上面 rhoSp 的推导），其余形态仍是 rMean*1.05。
+    rho0:   spineOn ? rhoSp : clamp(rMean * 1.05, 0.15, 0.80),
     // 径向离散度 → 壳间距；圆（rStd≈0）也要有一点层次，所以有 0.10 的底
     spread: clamp(0.10 + rStd * 0.85, 0.10, 0.40),
     // 壳厚：**常量，不测量**。
@@ -1873,9 +1958,14 @@ function measureInk(strokes) {
     // 压扁：不由墨迹的"形状"决定，而由"墨迹是装置还是轨迹"决定。
     // 闭合 / 填满的墨迹是一个**平面装置**（法阵画在地上），场沿平面铺开 ⇒ 压扁；
     // 一道开放挥洒是**轨迹**，场在空间里立起来 ⇒ 不压。
-    squash: (closed || fillCov > 0.55)
-              ? clamp(1.55 + rMean * 0.75, 1.55, 2.20)
-              : 1.0,
+    // squash 的语义是 q.y * squash：>1 压扁、<1 拉长。
+    // 竖直柱把它当**拉伸通道**用：squash = 1/aniso。这是「各向异性」唯一
+    // 正确的去处 —— 同一个几何量不能既压水平面又拉竖直轴（那就是两条通道）。
+    squash: spineOn
+              ? squashSp
+              : (closed || fillCov > 0.55)
+                ? clamp(1.55 + rMean * 0.75, 1.55, 2.20)
+                : 1.0,
     // Fill 是几何判据，不是光加权（theory：远端在光里是黑的，光加权会误判）
     fill:   clamp(fillCov * 1.15, 0, 1),
     // 只有"闭合 + 空心 + 无瓣"才挖洞。三瓣虽然闭合，挖了会散
@@ -1895,8 +1985,18 @@ function measureInk(strokes) {
     // 图案的实际角速度就是 spin（旧版是 spin/m，m=8 几乎不动）。
     // 0.08..0.36 rad/s ≈ 5..20°/s —— 看得见在转，又不至于眼晕。
     spin:   chir * clamp(0.10 + curv * 0.10, 0.08, 0.36),
-    aniso:  clamp(anisoRaw, 1.0, 1.9),
+    // 主轴沿竖直（axisDeg>60°）时，这个各向异性是「竖直拉长」，**不是**「水平压扁」。
+    // 旧 aniso 只作用在 (x,z) 水平面 —— 墨迹 2D 主轴 (x,y) 里的 y 那一维，
+    // 在 shader 里从来没有对应的变换。这是 P5b 撞出来的真缺口：
+    // 羽流墨迹 anisoRaw=3.1、轴 78°，旧代码把它读成「沿 z 拉长 3 倍」，
+    // 屏幕上于是是一枚扁豆荚而不是一根竖柱。
+    // ⇒ 竖直柱把这份各向异性交给 squash（拉伸 y），aniso 置 1。
+    // 既有六个形态的 axis 都是 0 或数值噪声（anisoRaw≈1 时 axis 不参与），不受影响。
+    aniso:  spineOn ? 1.0 : clamp(anisoRaw, 1.0, 1.9),
     axis:   anisoRaw > 1.12 ? axisRaw : 0,
+    // 脊线（P5b）：墨迹分高度带重心 → x(u) 二次多项式。z 恒 0（墨迹画在平面上）。
+    // spineAmp 是**带中心处的最大偏移**，spineOn 是「竖直柱」门控。
+    spine: sp, spineAmp, spineOn, axisDeg,
     // 墨量只做**微调**：光学密度主要是成像参数（和 Heat/Grain 一样），
     // 让弧长把它推到 4.5 会让所有墨迹一起闷掉 —— 那是成像问题，不是形状问题。
     // 1.35 的底是对着"ang 归一化到 1"之后重新量的：之前 0.62 的角向系数
@@ -1949,6 +2049,12 @@ function renderInkRead(M) {
     ' &nbsp; → β ' + sign(M.twist) + '<br>' +
     '各向异性 <b>' + M.anisoRaw.toFixed(2) + '</b>' +
     (M.anisoRaw > 1.12 ? ' &nbsp; 轴 ' + deg(M.axisRaw) : '') + '<br>' +
+    // 脊线：只有竖直拉长的柱才测得出。测不出时不写一行空话 ——
+    // 面板上「没有这一项」本身就是读数（这一维对这笔墨迹不存在）。
+    (M.spineOn
+      ? '脊线 <b>' + M.spineAmp.toFixed(2) + '</b> &nbsp;<span class="hit">' +
+        (M.spine[2] >= 0 ? '↷ 弯' : '↶ 弯') + '</span><br>'
+      : '') +
     '覆盖 <b>' + M.fillCov.toFixed(2) + '</b>' +
     (M.hollow ? ' &nbsp; <span class="hit">空心</span>' : '') + '<br>' +
     '<hr>' +
@@ -1961,7 +2067,7 @@ function renderInkRead(M) {
     '键 <b>' + M.bond.toFixed(2) + '</b> &nbsp;' +
     '<span class="miss">生长 ' + M.sigma.toFixed(1) +
     '/s · 寿命 ' + M.life.toFixed(1) + 's</span><br>' +
-    '<span class="miss">未测：极向带宽 / 径向剖面（平面墨迹无 y、无体）· 曝光 / 辉光（镜头）</span>';
+    '<span class="miss">未测：极向带宽 / 径向剖面（平面墨迹没有体，只有高度轴）· 曝光 / 辉光（镜头）</span>';
 }
 
 /* ---- 点火：把谱写进参数 ---- */
@@ -1987,6 +2093,12 @@ function ignite() {
   P.spin    = M.spin;
   P.aniso   = M.aniso;
   P.axis    = M.axis;
+  // 脊线：由**测量**写入，不再靠沙盘手填。spineOn 为假时 spW=0，
+  // shader 里整段不进 —— 六个既有预设的画面因此逐位不变。
+  // z 分量恒 0：墨迹是画在平面上的，没有第二个横向自由度可弯。
+  P.sp[0] = M.spine[0]; P.sp[1] = M.spine[1]; P.sp[2] = M.spine[2];
+  P.sp[3] = 0; P.sp[4] = 0; P.sp[5] = 0;
+  P.spW    = M.spineOn ? 1.0 : 0.0;
   P.density = M.density;
   P.grain   = M.grain;
   P.core    = M.core;
@@ -2117,6 +2229,37 @@ function discPts(R, n = 900) {
     p.push({ x: rr * Math.cos(a), y: rr * Math.sin(a) });
   }
   return p;
+}
+// 羽流：几股从底部升起、越高越宽、越弯的**缕**。
+//
+// 为什么是「多笔竖线」而不是「一笔之字形」：之字形能用一笔填出体积，
+// 但它的横向来回被 measureInk 正确地读成「笔在拧介质」—— 实测 curv 6.57
+// （正常笔画 1–2），于是 twist β=2.97、spin 拉满 0.36 rad/s。
+// 那不是羽流在弯，那是整根柱子被旋转了 49°，屏幕上根本分不清是脊线还是自旋。
+// 多笔各自接近直线，曲率只来自整体弯 —— 这才是「脊线」。
+//
+// 每笔的横向位置 t ∈ [-1,1]，宽度随高度增长；抖动的相位按笔错开，
+// 避免几笔在同一个高度带里同时偏到同一侧（那会让带重心偏离中心线）。
+function plumePts() {
+  const NL = 5, n = 160;
+  const out = [];
+  for (let j = 0; j < NL; j++) {
+    const t = NL > 1 ? (j / (NL - 1)) * 2 - 1 : 0;
+    const p = [];
+    for (let i = 0; i <= n; i++) {
+      const u = i / n;
+      const y = -0.80 + 1.64 * u;
+      // 中心线：底部几乎竖直，越高越偏。这就是要被测出来的脊线。
+      const cx = 0.30 * u * u;
+      // 宽度：底部窄、顶部散（羽流的锥形扩张）
+      const w = 0.08 + 0.26 * u;
+      // 手抖：每笔独立相位，幅度远小于笔间距
+      const wob = 0.022 * Math.sin(u * Math.PI * 5 + j * 1.9);
+      p.push({ x: cx + t * w + wob, y });
+    }
+    out.push({ pts: p });
+  }
+  return out;
 }
 // 法阵：三圈同心 + 8 条放射线。8 条射线在角向谱上就是 m=8 ——
 // 不是"画一个八角星图案"，是"画出会产生 8 阶谱的墨迹"。

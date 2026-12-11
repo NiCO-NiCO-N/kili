@@ -126,7 +126,9 @@
   </p>
 </header>
 
-<h2>六个预设 = 六笔墨迹</h2>
+<h2>六个经典预设 = 六笔墨迹</h2>
+<!-- 第七个「羽流」不在这里：它不是经典形态，是第一个能测出脊线的墨迹，
+     放在下面「脊线进测量」一节讲。 -->
 <div class="grid">
   <figure>
     <img src="final_环.png" alt="环">
@@ -673,6 +675,51 @@
     <b>所以这一维要值钱，得先有一个「羽流」形态的预置</b>（P5 的另一半），而不是给壳加一条脊线。</span></div>
 </div>
 
+<h2>脊线进测量 · 撞出两个轴语义的错</h2>
+<div class="note">
+  <div class="row"><span class="k">把「手填」换成「测量」</span>
+    <span>上一节的脊线只有沙盘能看见（<code>?sp=&amp;spw=1</code> 手填常数），
+    <code>measureInk</code> 一个字节都没产出它 —— 所以「画一笔、场就跟着弯」这件事
+    <b>从来没有发生过</b>。<br>
+    做法本身很简单：分 <span class="m">10</span> 个高度带，每带算弧长加权的 <b>x 重心</b>，
+    减全局质心，加权最小二乘拟合二次多项式。对称墨迹恒为 <span class="m">0</span>（浮点级 <span class="m">~1e-3</span>）。<br>
+    门控 <code>anisoRaw&gt;1.25 &amp;&amp; 主轴&gt;60° &amp;&amp; 幅度&gt;0.045</code>：
+    圆 / 盘 / 三瓣 / 涡 / 椭圆 / 法阵<b>全不触发</b>，
+    六个既有预设逐像素 <span class="m">0/270400</span>、<code>max=0</code>。</span></div>
+  <div class="row"><span class="k">缺口一：各向异性只有水平通道</span>
+    <span><code>uAniso</code> 作用在 <span class="m">(x,z)</span> 平面，而墨迹的 2D 主轴是
+    <span class="m">(x,y)</span> 里的 <code>axis = atan2(2mxy, mxx−myy)/2</code>。
+    主轴沿 y 时（羽流 <span class="m">anisoRaw=3.1</span>、轴 <span class="m">78°</span>），
+    旧代码把它读成「在水平面里沿 z 拉长 3 倍」—— 屏幕上是一枚<b>扁豆荚</b>，不是竖柱。<br>
+    墨迹的 y 那一维在 shader 里唯一的变换是 <code>q.y * uSquash</code>，而 squash 的语义
+    被写死成「平面装置压扁」（<span class="m">1.55…2.20</span>），从来没有「拉伸」那一半。
+    <b>⇒ 竖直柱把各向异性交给 squash，aniso 置 1</b> —— 同一个几何量不能既压水平面又拉竖直轴。</span></div>
+  <div class="row"><span class="k">缺口二：ρ0 对竖直笔画是错的</span>
+    <span><code>ρ0 = rMean·1.05</code> 里的 <code>rMean</code> 是到质心的 <b>2D</b> 平均距离。
+    对圆/盘/法阵它等于半径（对），但对一根竖直长笔画，它绝大部分是「纵向距离」——
+    实测羽流 <span class="m">rMean=0.47</span>，而横向半宽只有 <span class="m">sqrt(l2)=0.21</span>
+    （<code>l2</code> 是协方差<b>小</b>特征值）。用 rMean 当半径 ⇒ 场被画成一个球。<br>
+    <b>⇒ 竖直柱用 ρ0 = 横向半宽、squash = ρ0 / 纵向半长</b>，
+    也就是「场横向 = 墨迹横向、场纵向 = 墨迹纵向」—— 这是包围盒，不是拟合。</span></div>
+  <div class="row"><span class="k">还有两个坑，都不会报错</span>
+    <span>③ <b>自变量尺度</b>：shader 里 <code>su = q.y/1.10</code>，而 <code>q.y</code> 已经被 squash 压过
+    （羽流 <span class="m">0.55</span>），拟合用的是墨迹原始 <code>y/1.10</code>。
+    同一个 <code>x(y)</code>，测量和渲染用的不是同一个 u，弯的幅度凭空缩水 <span class="m">45%</span>。
+    改成 <code>q.y/(1.10·uSquash)</code> 才对上。<br>
+    ④ <b>clamp 制造平顶</b>：<code>su</code> 被 clamp 到 <span class="m">[-1,1]</span>，超出后偏移变成常数
+    ⇒ 场被切成一根<b>平顶柱</b>，上下各一条水平硬边。加端点收回窗才收成圆头。<br>
+    <span class="miss">这两类错误不崩、不报错，只让效果「差一点」—— 和 P4 那个 <code>q += F·δ</code> 的符号错同一类。</span></span></div>
+  <img src="spine_cmp.png" alt="左：环（完美对称的球壳，无脊线）；右：羽流（竖直柱，脊线明显弯曲）"
+       style="max-width:100%;margin:14px auto 6px;display:block">
+  <div class="row"><span class="k">但这个名字是过度承诺</span>
+    <span>场仍然是 <code>ShellSum</code> 的 4 层同心壳 —— 无论怎么调 ρ0 / squash / spine，
+    它只能是「一根弯的管」，不可能是「底部密、顶部散的火焰」。<br>
+    <b>要真羽流必须动剖面</b>（径向 3 高斯 + DCT8），而剖面是<b>拟合才有</b>的：
+    平面墨迹没有体，测不出 3D 径向分布。这一维的边界不在代码里，
+    在「墨迹是 2D 的」这个物理事实里。<br>
+    URL：<code>?p=羽流</code>（新增第 7 个预设）。</span></div>
+</div>
+
 <div class="note">
   <div class="row"><span class="k">测什么</span>
     <span>笔数 → 壳数 · 质心 → 原点 · rMean → 半径 · rStd → 壳间距/颗粒 · 协方差 → 各向异性 + 主轴 ·
@@ -727,7 +774,7 @@
     另有一个「循环」开关：它不调任何数值，只决定这个场是<b>一次事件</b>还是<b>一个持续存在的东西</b>。</span></div>
   <div class="row"><span class="k">怎么跑</span>
     <span>双击 <code>index.html</code>，或 <code>python -m http.server</code> 后打开。
-    URL 可带 <code>?p=环|盘|三瓣|涡|椭圆|法阵</code>、<code>?still=1</code>、<code>?scale=0.7</code>、
+    URL 可带 <code>?p=环|盘|三瓣|涡|椭圆|法阵|羽流</code>、<code>?still=1</code>、<code>?scale=0.7</code>、
     <code>?age=0.3</code>（停在生长中的某一刻）；
     只允许覆盖<b>真正测不出的</b>参数（exposure/bloom/steps），形态、温度、时间轴都会被忽略。</span></div>
   <div class="row"><span class="k">手机上</span>
