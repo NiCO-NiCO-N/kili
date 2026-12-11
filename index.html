@@ -436,6 +436,10 @@ const errMsg = document.getElementById('errMsg');
 // URL 参数：?p=预设 & 任意参数覆盖 & still=1 单帧
 const QS = new URLSearchParams(location.search);
 const STILL = QS.get('still') === '1';
+// ?cyl= 的强制值：-1 = 没强制，按墨迹的测量结果走。
+// 声明必须在 applyMeasure 之前 —— applyPreset 在启动时就调 ignite，
+// 写到文件后面会撞 TDZ（let 还没初始化）。
+let cylForce = -1;
 
 /* 触屏判定：粗指针（手机/平板）或窄窗口。
    它只决定**预算与手势**，布局交给 CSS 媒体查询 —— 旋转屏幕时 CSS 自己会切，
@@ -550,6 +554,12 @@ uniform float uSS[17];
 /* 平方归一：1/(1+½ΣA²)。让无瓣的场和满瓣的场落在同一亮度尺度 ——
    原来这是「m=0 乘 1、有瓣乘 0.62」的硬开关，现在由谱自己算。 */
 uniform float uNorm;
+/* 柱模式：把「墨迹绕原点的角度分布」整条关掉，只留径向剖面。
+   为什么需要它：映射是 θ = atan2(y, x)，横向位置 x 决定**方位角**。
+   一根竖笔在 θ 上只占 ±π/2 附近 ⇒ 3D 里是一片半圆柱面（帘），不是柱。
+   环覆盖全 θ ⇒ m=0 均匀 ⇒ 好看；竖笔 ⇒ θ 双峰 + 高阶 ⇒ 竖条纹 + 实心筒。
+   uCyl=0 时整段不进，与加柱模式之前逐位一致。 */
+uniform float uCyl;
 /* 极向带：φ = asin(y/r) 上以 φ₀ 为中心的一条高斯带，宽度 w（弧度）。
    uPenW 是**垂直厚度**（3D 世界单位），shader 按 w = uPenW/ρ 换算成角宽 ——
    于是每层壳的 y 厚度都等于笔宽，与半径无关。
@@ -787,6 +797,7 @@ float fieldDensity(vec3 p, float grainAmt) {
      在不同高度画出不同的物理粗细 —— 这才是「一根会张开的管」。 */
   float rprof = r;
   float ampY = 1.0;
+  float pbScale = 1.0;
   if (uPBW > 0.0) {
     float su = clamp(q.y / (1.10 * uSquash), -1.0, 1.0);
     float bb = uPB0 + uPB1 * su;
@@ -797,8 +808,18 @@ float fieldDensity(vec3 p, float grainAmt) {
     // 真羽流的顶/底宽度比在 2–3 之间（模拟场实测 1.6，横风场 2.1），
     // 所以 40% 的地板（最宽:最窄 = 2.5:1）比「信任外推」更接近物理。
     rprof = length(q.xz) * (bm / max(bb, 0.40 * bm));
+    // 柱模式必须把**壳半径**也按同一个比例缩放，否则剖面会「穿出」壳：
+    // rprof 随高度缩，r0 是常数 ⇒ 底部 rprof 被放大 2.5 倍直接越过最外层壳，
+    // 画面变成「上下各一条亮边、中间空的碗」。pbScale 让 r0 与 rprof 同源，
+    // 剖面沿高度**平移**而不是穿越。uCyl=0 时不乘，逐位不变。
+    pbScale = max(bb, 0.40 * bm) / bm;
     // 轴向密度：ρ_c ∝ M/b²。下限 15% 只防负值（拟合出的直线在端点会穿零）。
     ampY = max(uPA0 + uPA1 * su, 0.15);
+    // 端点淡出：墨迹在 |su| ≈ 0.73/0.76 就没有了，但 ampY 的地板 0.15 让场
+    // 一直延续到 |su|=1 —— 上下各多出一段「没有墨、却有密度」的柱头，
+    // 然后被包围球硬切，看起来像一根被剪断的窗帘。这里按墨迹的真实端点收掉。
+    // 只在柱模式下开：uCyl=0 时 mix 取 1.0，与加它之前逐位一致。
+    ampY *= mix(1.0, 1.0 - smoothstep(0.72, 0.97, abs(su)), uCyl);
   }
 
   float rOuter = max(uRho[2] + 3.0 * uWidth[0] + 0.04, 0.90);
@@ -852,6 +873,10 @@ float fieldDensity(vec3 p, float grainAmt) {
     c0 = c1; c1 = c2; s0 = s1; s1 = s2;
   }
 
+  // 柱模式：角向谱是「绕原点的角度分布」。对竖直笔，它把横向位置读成方位角，
+  // 于是场长成一片墙。清零后 ang 只剩 uNorm（轴对称），径向剖面照旧 ⇒ 真柱。
+  if (uCyl > 0.5) { lobeS = 0.0; lobeHi = 0.0; }
+
   // ---- 噪声先算：它要做两件事，不能只做第二件 ----
   // 只把密度乘一个噪声系数，几十步体积积分会把它平均掉（这就是"糊"的真因）；
   // 真正给结构的是域位移：沿径向把壳揉皱，射线第一次撞上的位置就有了形状。
@@ -893,13 +918,19 @@ float fieldDensity(vec3 p, float grainAmt) {
     // 低阶 0.10、高阶额外 0.14 —— 高频细节在轮廓上拿到的权重是亮度的两倍多，
     // 这样"多一根辐条"是壳真的长出一道脊，而不是只多一块亮斑。
     float wob = 1.0 + 0.17 * lobeS * 0.6 + 0.14 * lobeHi;
-    float r0  = rho * wob + warp;
+    // 柱模式：壳半径随高度缩放（与 rprof 同源）。uCyl=0 时 pbScale 恒为 1。
+    float r0  = rho * wob * mix(1.0, pbScale, uCyl) + warp;
 
     float x = (rprof - r0) / w;
     float g = exp(-x * x * 1.35);
 
     // Fill：壳剖面内外对称，所以"里面是满的"只能显式加（S33）
-    if (r < r0) g = g + uFill * (1.0 - g);
+    // 柱模式：壳的位置必须用**柱半径**判，不能用球半径。
+    // rprof 已经随高度变（P6 的宽度剖面），而 r 是球半径 —— 两者不同源，
+    // 于是每个高度穿过 3 层壳的位置都不同，柱面被切成一圈一圈的横纹。
+    // 换成柱半径后 rprof 与 r0 同源，剖面沿高度平移而不是穿越。
+    float rc = (uCyl > 0.5) ? length(q.xz) : r;
+    if (rc < r0) g = g + uFill * (1.0 - g);
 
     /* 极向：只留赤道附近那一层。带宽 w = 笔宽/ρ ⇒ 每壳的**垂直厚度恒等于笔宽**，
        和笔在纸上画出的粗细是同一个数。所以圆环成了平躺的薄环面，而不是球壳；
@@ -1173,7 +1204,7 @@ function locs(p, names) {
 const U = locs(progScene, [
   'uRes','uTime','uCamPos','uCamBasis','uTanHalfFov',
   'uShells','uRho','uWidth','uWeight','uFill','uRD','uRDW','uRDOnly',
-  'uSA','uSC','uSS','uNorm','uTwist','uSpin','uSquash',
+  'uSA','uSC','uSS','uNorm','uCyl','uTwist','uSpin','uSquash',
   'uHeat','uGrain','uCore','uHole','uPenW','uPolPhi0','uDensity','uExposure',
   'uAniso','uAxis',
   'uLight','uSteps','uGrow','uFade',
@@ -1256,6 +1287,7 @@ const P = {
   specC: new Float32Array(17),
   specS: new Float32Array(17),
   norm: 1.0,
+  cyl: 0.0,
   conc: 0, cont: 0,
   twist: 3.2,
   spin: 1.4,
@@ -2258,6 +2290,12 @@ function ignite() {
   P.sp[0] = M.spine[0]; P.sp[1] = M.spine[1]; P.sp[2] = M.spine[2];
   P.sp[3] = 0; P.sp[4] = 0; P.sp[5] = 0;
   P.spW    = M.spineOn ? 1.0 : 0.0;
+  /* 柱模式：竖直细长的墨迹不能走角向谱。映射是 θ = atan2(y,x)，横向位置
+     决定的是**方位角** —— 一根竖笔在 θ 上只占 ±π/2，3D 里就是一片墙。
+     判据复用脊线那三条（够高、够细长、真的弯），因为它俩要的是同一类墨迹：
+     环 / 法阵 / 三瓣 / 涡 / 椭圆 / 盘 都不满足，逐位不变。
+     ?cyl= 可以强制覆盖（诊断用）。 */
+  P.cyl    = (cylForce >= 0) ? cylForce : (M.spineOn ? 1.0 : 0.0);
   // 宽度剖面：只在测量判据成立时开。pb0 同时当 bmax 的基准（只用比值）。
   P.pb0    = M.pb0;
   P.pb1    = M.pb1;
@@ -2406,7 +2444,10 @@ function discPts(R, n = 900) {
 // 每笔的横向位置 t ∈ [-1,1]，宽度随高度增长；抖动的相位按笔错开，
 // 避免几笔在同一个高度带里同时偏到同一侧（那会让带重心偏离中心线）。
 function plumePts() {
-  const NL = 5, n = 160;
+  // ?nl= —— 调试后门：笔数。默认 5。5 笔在角向是 5 个峰，谱读出 m=5 ⇒
+  // 场长出 5 条径向脊（画面像扇贝，不像羽流）。密集到 17+ 才会连成一片。
+  const nlq = parseInt(QS.get('nl') || '5', 10);
+  const NL = Math.max(2, Math.min(41, isNaN(nlq) ? 5 : nlq)), n = 160;
   const out = [];
   for (let j = 0; j < NL; j++) {
     const t = NL > 1 ? (j / (NL - 1)) * 2 - 1 : 0;
@@ -2720,6 +2761,7 @@ function frame(now) {
   gl.uniform1fv(U.uSC, P.specC);
   gl.uniform1fv(U.uSS, P.specS);
   gl.uniform1f(U.uNorm, P.norm);
+  gl.uniform1f(U.uCyl, P.cyl);
   gl.uniform1f(U.uTwist, P.twist);
   gl.uniform1f(U.uSpin, P.spin);
   gl.uniform1f(U.uSquash, P.squash);
@@ -2983,6 +3025,20 @@ for (const k of IMAGE_KEYS) {
 // 它是调试后门而不是形态旋钮：penW 的正式来源是笔宽这个世界常数。
 if (QS.get('penw') !== null && !isNaN(parseFloat(QS.get('penw')))) {
   P.penW = Math.max(0, parseFloat(QS.get('penw')));
+}
+// ?grain=0 —— 关掉噪声（域位移 + 丝缕），诊断「竖条纹是不是噪声揉出来的」。
+if (QS.get('grain') !== null && !isNaN(parseFloat(QS.get('grain')))) {
+  P.grain = Math.max(0, Math.min(1, parseFloat(QS.get('grain'))));
+}
+// ?cyl=1 —— 柱模式：关掉角向谱，只留径向剖面（真柱 vs 一片墙的诊断）。
+if (QS.get('cyl') !== null && !isNaN(parseFloat(QS.get('cyl')))) {
+  cylForce = parseFloat(QS.get('cyl')) > 0.5 ? 1 : 0;
+  P.cyl = cylForce;
+}
+// ?fill=0 —— 关掉实心轴，用于诊断「空心的墨迹被读成实心」。
+// 同 ?penw 的纪律：这是调试后门，正式来源必须是墨迹的横向覆盖（见 measureInk）。
+if (QS.get('fill') !== null && !isNaN(parseFloat(QS.get('fill')))) {
+  P.fill = Math.max(0, Math.min(1, parseFloat(QS.get('fill'))));
 }
 // ?rdw=0 —— 关掉径向剖面谱，用于金标对照（应当与加 DCT 之前逐位一致）。
 // 同样只是调试后门：正式权重由墨迹直方图与高斯模型的残差给出（fitRadial）。

@@ -771,6 +771,40 @@
     要么来自拟合路径。</span></span></div>
 </div>
 
+<h2>柱模式 · 竖直的墨迹不该走角向谱</h2>
+<div class="note">
+  <div class="row"><span class="k">先否掉两个直觉解释</span>
+    <span>「羽流看起来怪」的第一反应是 <code>Fill</code> 把空心的笔糊成了实心筒。
+    实测三档：<code>Fill=0</code> 是 5 根发光面条，<code>0.45</code> 是帐篷，<code>0.91</code> 是实心筒 ——
+    <b>两档都不像羽流</b>。第二反应是笔太少：5 → 11 → 21 → 33 根，条纹只是变密（像百叶窗），
+    <code>Fill</code> 反而涨到 <span class="m">1.00</span>。<br>
+    <span class="hit">两个直觉都错了，而且错得可测量。</span></span></div>
+  <div class="row"><span class="k">并排图给出真相</span>
+    <span>同一个相机、同一套参数：<b>环</b>是干净的球壳，<b>法阵</b>是漂亮的八瓣，只有<b>羽流</b>是一面墙。
+    差别不在参数，在墨迹的<b>走向</b> —— 环覆盖全部方位角，竖笔只占一小段。</span></div>
+  <div class="row"><span class="k">根因：x 决定的是方位角</span>
+    <span>映射是 <code>r = |p|</code>、<code>θ = atan2(y, x)</code>。<b>横向位置 x 决定方位角 θ</b>，
+    所以「把 5 笔横向拉开」在 3D 里是「把一片扇面铺开」—— 半圈方位角，一片帘。
+    竖条纹和实心筒是同一个原因的两个症状：θ 分布在 ±π/2 堆积成双峰，高阶波纹长成竖棱；
+    而 <code>Fill</code> 是拿「绕原点的 24 扇区覆盖」测的，竖笔天然扫过大半圈 ⇒ 误判 <span class="m">0.91</span>。
+    这是 P5b「轴语义」那个坑的<b>第三次</b>同型错误：<b>竖直的东西不能用绕原点的角度去量</b>。</span></div>
+  <div class="row"><span class="k">修法三条，缺一不可</span>
+    <span>① <b>角向谱清零</b>（<code>lobeS = lobeHi = 0</code> ⇒ 轴对称）。<br>
+    ② <b>壳半径乘 <code>pbScale = b/bmax</code></b> —— 只做 ① 会得到一个「上下两条亮边、中间空的碗」：
+    <code>rprof</code> 随高度缩，而 <code>r0</code> 是常数，剖面在底部越过最外层壳。<br>
+    ③ <b>轴向端点淡出</b> <code>1 − smoothstep(0.72, 0.97, |su|)</code> —— <code>ampY</code> 的地板
+    <span class="m">0.15</span> 让场比墨迹长 <span class="m">30%</span>，被包围球硬切成平顶。</span></div>
+  <img src="plume_cyl.png" alt="左：柱模式关，一片半圆柱面；右：柱模式开，一根柱，底窄顶宽"
+       style="max-width:100%;margin:14px auto 6px;display:block">
+  <div class="row"><span class="k">判据复用脊线那三条</span>
+    <span><code>spineOn</code>（够高 + 够细长 + 真的弯）—— 它要的正是同一类墨迹。
+    环 / 法阵 / 三瓣 / 涡 / 椭圆 / 盘 全不满足，<b>六个既有预设逐像素 0/522000</b>。<br>
+    沙盘：<code>?cyl=0/1</code>、<code>?grain=</code>。<br>
+    <span class="miss">还没做到的：噪声是各向同性的，在柱面上揉出的是<b>沿方位角</b>的条纹；
+    真羽流的丝缕应该<b>沿高度拉长</b>。另外底部收窄到 <code>0.4·bmax</code> 仍偏细 —— 源区该有多宽，
+    2D 墨迹说得不清楚（那是「源区」而不是「柱身」）。</span></span></div>
+</div>
+
 <div class="note">
   <div class="row"><span class="k">测什么</span>
     <span>笔数 → 壳数 · 质心 → 原点 · rMean → 半径 · rStd → 壳间距/颗粒 · 协方差 → 各向异性 + 主轴 ·
