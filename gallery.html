@@ -1034,6 +1034,45 @@
        style="max-width:100%;margin:14px auto 6px;display:block">
 </div>
 
+<h2>生命周期 · 起 / 盛 / 烬，以及「余烬為什麼不能只是变暗」</h2>
+<div class="note">
+  <div class="row"><span class="k">改的是什么</span>
+    <span>P12.1 之前的时间轴只有两段：<b>长满</b>（<code>grow = 1−e<sup>−σ·age</sup></code>）
+    然后<b>线性变暗</b>（<code>fade = 1 − (age−L)/0.75</code>）。
+    画面读起来是「沿笔画出来 → 停住 → 整体调暗」，后半场不像一次法术事件。<br>
+    现在把<b>主体</b>和<b>碎片</b>拆成两个包络：<code>uDecay</code> 只在烬段从 0 走到 1，
+    它同时驱动<b>膨胀</b>、<b>下沉</b>、<b>撕丝</b>；<code>uFade</code> 只管发光。
+    两个量分开之后，盛期的小幅呼吸才不会误动几何。</span></div>
+  <div class="row"><span class="k">盛期的那点波动从哪来</span>
+    <span>不是新加的动画曲线：幅值/频率由<b>已有读数</b>组合 ——
+    <code>amp = 0.025 + 0.085·(1−Bond)·(0.35+0.65·连续谱)</code>、
+    <code>rate = 0.55 + 0.55·连续谱 + 0.18·曲率</code>，相位取<b>手性</b>而不是随机数
+    （同一墨迹每次点火逐位一致）。闭合高 Bond 的装置几乎不呼吸，开放的轨迹呼吸得厉害。<br>
+    实测亮度曲线（涡）：<b>0.0268 → 0.0241 → 0.0265 → 0.0199 → 0.0230</b>，
+    谷-峰-谷-峰共 <b>5 个非单调拐点</b>，峰在 age 0.38 与 0.78。</span></div>
+  <div class="row"><span class="k">烬为什么不是「变暗」</span>
+    <span>三段式在密度上做了三件事，缺一不可：<b>膨胀</b>（<code>q /= 1+0.30·uDecay</code>）、
+    <b>下沉</b>（<code>q.y += 0.20·uDecay²·squash</code>）、<b>撕丝</b>
+    （噪声幂次 <code>3.2 → 3.2+4.5·uDecay</code>，<code>wisp</code> 的截止变尖）。<br>
+    再把密度分给主体与碎片：<code>frag</code> 先挖掉低密度区、只留丝；
+    <code>emberEnv = 0.85·sin(π·uDecay)·(1−uDecay)·(n&gt;0.54)</code> 在衰减中段鼓一下、
+    末端<b>严格归 0</b>。于是碎片比主体多停半拍，退场是「散」不是「关灯」。</span></div>
+  <div class="row"><span class="k">两把尺子的坑</span>
+    <span><code>tools/time_probe.py</code> 一开始只减<b>角落中位数</b>当背景 ——
+    但背景不是常数（中心有一团固定的柔光），所以<b>空场也能量出 r=43.7、6000 像素</b>，
+    与 age=0.15 的初生球读数<b>一模一样</b>。改成减<b>整帧空场参照</b>（<code>?age=3.2</code>）
+    之后，末帧亮度 = 峰值的 <b>0.1%</b>，才是真的归零。<br>
+    第二个坑是<b>采样太稀</b>：脉动 ≈1.4 Hz，而第一版按 0.3 秒扫帧，
+    正好每次落在同相位上 ⇒ 曲线看起来完全单调。改成 0.08 秒后波动才现出来。</span></div>
+  <div class="row"><span class="k">金标</span>
+    <span><code>?tri=0</code> 走旧分支（连一次多余的 smoothstep 都不做），
+    age 1.05（盛期）与 1.85（烬段）各验一次：逐像素 <b>0/348000、max=0</b>。</span></div>
+  <img src="p12_life.png" alt="生命周期：同一笔墨迹在六个时刻"
+       style="max-width:100%;margin:14px auto 6px;display:block">
+  <img src="p12_time.png" alt="生命周期时间曲线：总亮度 / 亮区半径 / 边缘高频"
+       style="max-width:100%;margin:6px auto 6px;display:block">
+</div>
+
 <div class="note">
   <div class="row"><span class="k">测什么</span>
     <span>笔数 → 壳数 · 质心 → 原点 · rMean → 半径 · rStd → 壳间距/颗粒 · 协方差 → 各向异性 + 主轴 ·

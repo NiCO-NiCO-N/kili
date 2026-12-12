@@ -620,6 +620,12 @@ uniform float uPenOn;
    uFade —— 1→0，存活度。衰减时整体变暗并向外膨胀（消散，不是关机）。 */
 uniform float uGrow;
 uniform float uFade;
+/* P12.2/P12.3：三段生命周期与余烬。
+   uTri=0 时走旧版 grow × 线性 fade，所有新增分支都不进（金标）。
+   uDecay 只在「烬」段从 0 走到 1；它驱动膨胀、下沉、撕丝，
+   与 uFade（主体发光包络）分开，消散才不是「把同一盏灯调暗」。 */
+uniform float uTri;
+uniform float uDecay;
 
 /* 时间基（P3）：grow/fade 只能画「立刻升满 → 长平台 → 线性掉」这一族，
    因为升段是指数、降段是直线、峰位只能在 L 上。所以
@@ -785,9 +791,15 @@ float fieldDensity(vec3 p, float grainAmt) {
   // 压扁 / 拉长（3D 新增：2D 里没有第三个轴可压）
   vec3 q = vec3(p.x, p.y * uSquash, p.z);
 
-  // 消散：场向外膨胀。uFade=1 时除以 1，与没有时间轴的旧版逐位一致。
-  // 只变暗不膨胀会像"关灯"，膨胀才像"散开"。
-  q /= (1.0 + 0.22 * (1.0 - uFade));
+  // 消散：旧版只随 uFade 膨胀；三段式改用独立的 uDecay，
+  // 因此盛期脉动（uFade 在 1 附近小幅起伏）不会误动几何。
+  if (uTri > 0.5) {
+    q /= (1.0 + 0.30 * uDecay);
+    // 余烬下沉：这是采样坐标加正号，场本身向 −y 移。
+    q.y += 0.20 * uDecay * uDecay * uSquash;
+  } else {
+    q /= (1.0 + 0.22 * (1.0 - uFade));
+  }
 
   // 面内各向异性：墨迹的协方差主轴 / 长短轴比。
   // 墨迹画的是椭圆，场就该是椭圆 —— 这是"测量驱动"最容易看见的一条。
@@ -952,7 +964,10 @@ float fieldDensity(vec3 p, float grainAmt) {
   // 真正给结构的是域位移：沿径向把壳揉皱，射线第一次撞上的位置就有了形状。
   // 位移幅度必须和壳厚同量级 —— 超过它，壳会被撕成孤立颗粒（"锈海绵"）。
   float nLow = 0.5, nHi = 0.5, n = 0.5, wisp = 1.0;
-  if (grainAmt > 0.001) {
+  // 求导调用仍传 grainAmt=0 ⇒ ga 精确为 0，余烬不会污染法线。
+  float ga = grainAmt;
+  if (uTri > 0.5) ga = min(1.0, grainAmt * (1.0 + 0.75 * uDecay));
+  if (ga > 0.001) {
     // 各向同性噪声在球上只能长出"疙瘩"。要丝缕，就得沿扭转臂取样：
     // 环向坐标用 phN（含 twist），于是噪声图案随半径转动 → 拧成螺旋。
     // 用 cos/sin 而不是裸 θ，是为了在 ±π 接缝处不裂开。
@@ -966,9 +981,10 @@ float fieldDensity(vec3 p, float grainAmt) {
     n = 0.62 * nLow + 0.38 * nHi;
     // pow 让"亮的地方是少数"，暗处才有洞（§25 Grain）。
     // 幂次 2.6 是关键：1.7 出来的只是"脏"，2.6 才是"丝"。
-    wisp = pow(clamp(n * 1.05, 0.0, 1.0), 3.2) * 4.0;
+    float sharp = (uTri > 0.5) ? 3.2 + 4.5 * uDecay : 3.2;
+    wisp = pow(clamp(n * 1.05, 0.0, 1.0), sharp) * 4.0;
   }
-  float warp = (nLow - 0.5) * 2.0 * 0.055 * grainAmt;
+  float warp = (nLow - 0.5) * 2.0 * 0.055 * ga;
 
   // 角向：整条谱叠出来的起伏，平方后按 uNorm 归一。
   // 提到循环外：它与 b 无关，逐壳重算只是白费；DCT 那一项也要用它。
@@ -1074,7 +1090,7 @@ float fieldDensity(vec3 p, float grainAmt) {
   // 那个方向是写死的常量，等于"编一个不对称"。测不出的形态就不该存在，
   // 哪怕它让画面好看一点。
 
-  if (grainAmt > 0.001) sum *= mix(1.0, wisp, grainAmt);
+  if (ga > 0.001) sum *= mix(1.0, wisp, ga);
 
   // 存活度：uFade=1 时乘 1，逐位不变。衰减不是"关机"，场还在，只是不再发光。
   // 时间基（P3）：uTEW>0 时在上面叠一层加窗切比雪夫，补「先升后降 / 脉动 / 双峰」。
@@ -1094,7 +1110,18 @@ float fieldDensity(vec3 p, float grainAmt) {
     }
     env += uTEW * ts * (1.0 - ts) * prof;
   }
-  sum *= env;
+  if (uTri > 0.5) {
+    /* P12.3：主体与余烬分开退场。
+       body 是连续介质，随 env 收缩；frag 把低密度区先挖掉，只留下噪声丝；
+       emberEnv 在衰减中段鼓一下、末端严格归 0，让碎片比主体多停半拍。
+       uDecay=0 时 body=env、frag=1、emberEnv=0 ⇒ 盛期只多一段微弱脉动。 */
+    float frag = mix(1.0, 0.18 + 1.70 * smoothstep(0.50, 0.79, n), uDecay);
+    float emberEnv = 0.85 * sin(3.14159265 * uDecay) * (1.0 - uDecay)
+                   * smoothstep(0.54, 0.80, n);
+    sum *= env * (1.0 - 0.45 * uDecay) * frag + emberEnv;
+  } else {
+    sum *= env;
+  }
 
   /* P12.1：书写前沿。只有离笔尖足够近的物质才存在。
      前沿半径不能用线性：grow 是 1−e^(−σ·age)，涨得极快（σ≈3 时 0.3 秒就到 0.6），
@@ -1356,7 +1383,7 @@ const U = locs(progScene, [
   'uSA','uSC','uSS','uNorm','uCyl','uTwist','uSpin','uSquash',
   'uHeat','uGrain','uCore','uHole','uPenW','uPolPhi0','uDensity','uExposure',
   'uAniso','uAxis',
-  'uLight','uSteps','uGrow','uFade','uNrm',
+  'uLight','uSteps','uGrow','uFade','uTri','uDecay','uNrm',
   'uPhase','uPhaseW',
   'uPen','uPenOn',
   'uTE','uTEW','uTED','uTAge',
@@ -1523,6 +1550,8 @@ const P = {
   // penOn=0 时 shader 里整段不进 —— 与没有前沿时逐位一致（金标）。
   pen: new Float32Array(3),
   penOn: 1.0,
+  // P12.2/P12.3：三段生命周期。tri=0 精确回到旧的线性 fade。
+  tri: 1.0,
   density: 1.4,
   exposure: 1.8,
   bloom: 1.50,
@@ -2931,6 +2960,11 @@ function ignite() {
   spell.bond  = M.bond;
   spell.sigma = M.sigma;
   spell.life  = M.life;
+  // 闭合且高 Bond 的装置稳，开放连续谱的轨迹更会呼吸；相位只取手性，
+  // 不取随机数，保证同一墨迹每次点火逐位一致。
+  spell.pulseAmp = 0.025 + 0.085 * (1 - M.bond) * (0.35 + 0.65 * M.cont);
+  spell.pulseRate = 0.55 + 0.55 * M.cont + 0.18 * clamp(M.curv, 0, 3);
+  spell.pulsePhase = 0.7 * M.chir;
   spell.t0    = t;
   // 笔尖路径跟着这次点火一起重建：墨迹换了，弧长参数就换了。
   buildPenPath(M);
@@ -3275,9 +3309,14 @@ const spell = {
   fadeT: 0.75,  // 消散时长
   bond: 0.5,
   loop: true,
-  rest: 0.18    // 循环之间的停顿（别太长：消散完立刻重生才像呼吸，像闪烁就坏了）
+  rest: 0.18,   // 循环之间的停顿（别太长：消散完立刻重生才像呼吸，像闪烁就坏了）
+  // 盛期脉动：幅值/频率由连续谱、曲率、Bond 组合，不是每预设一条动画。
+  pulseAmp: 0.05,
+  pulseRate: 0.8,
+  pulsePhase: 0.0
 };
 let spellGrow = 1, spellFade = 1, spellAge = 1;
+let spellDecay = 0, spellEmber = 0, spellFadeDur = 0.75;
 // ?ted= —— 只给沙盘用：固定 T_end，让同一组系数在任何预设下都画出同一条包络。
 let teDOverride = null;
 
@@ -3349,12 +3388,21 @@ let perfWin = 0, perfFrames = 0, perfBad = 0;function adaptPerf(dt) {
   }
 }
 
+function smooth01(a, b, x) {
+  const u = clamp((x - a) / Math.max(b - a, 1e-6), 0, 1);
+  return u * u * (3 - 2 * u);
+}
+
 function tickSpell(dt) {
   spellAge = t - spell.t0;
+  const tri = P.tri > 0.5;
+  // 烬段也随 Bond 拉长：有键的结构慢慢散，无键的开放轨迹迅速消失。
+  // tri=0 时必须仍用旧版固定的 0.75，否则连循环周期都不是金标。
+  spellFadeDur = tri ? 0.70 + 0.70 * spell.bond : spell.fadeT;
   if (STILL) {
     spellAge = STILL_AGE !== null ? STILL_AGE : spell.life * 0.92;
   } else if (spell.loop) {
-    const total = spell.life + spell.fadeT;
+    const total = spell.life + spellFadeDur;
     if (spellAge > total + spell.rest) {
       spell.t0 = t;
       spellAge = 0;
@@ -3365,12 +3413,32 @@ function tickSpell(dt) {
     spellAge = Math.min(spellAge, spell.life);
   }
   spellGrow = 1 - Math.exp(-Math.max(0, spellAge) * spell.sigma);
-  spellFade = spellAge <= spell.life
-    ? 1
-    : Math.max(0, 1 - (spellAge - spell.life) / spell.fadeT);
+  spellDecay = clamp((spellAge - spell.life) / Math.max(spellFadeDur, 0.05), 0, 1);
+  spellEmber = 0;
+  if (!tri) {
+    // 金标路径：与 P12.1 完全一致，连一次额外的 smoothstep 都不做。
+    spellFade = spellAge <= spell.life
+      ? 1
+      : Math.max(0, 1 - (spellAge - spell.life) / spell.fadeT);
+  } else {
+    /* 起 / 盛 / 烬：
+       起由 grow 与书写前沿负责；盛只是一个 3–10% 的呼吸，不是闪烁；
+       烬的包络末端精确归 0，碎片强度另由 spellEmber 交给世界层。 */
+    const pulseIn = smooth01(0.12, 0.65, spellAge);
+    const pulseOut = 1 - smooth01(Math.max(0.20, spell.life - 0.40), spell.life, spellAge);
+    const wave = Math.sin(2 * Math.PI * spell.pulseRate * spellAge + spell.pulsePhase);
+    const pulse = spell.pulseAmp * wave * pulseIn * pulseOut;
+    if (spellAge <= spell.life) {
+      spellFade = 1 + pulse;
+    } else {
+      const d = spellDecay;
+      spellFade = Math.pow(1 - d, 1.25);
+      spellEmber = Math.sin(Math.PI * d) * (1 - d);
+    }
+  }
   // 时间基的自变量是 s = age / T_end，T_end = 一次事件的总时长。
   // 用「寿命」而不是绝对秒数：同一个包络在任何 Bond 下都是同一条曲线。
-  P.teD = teDOverride !== null ? teDOverride : (spell.life + spell.fadeT);
+  P.teD = teDOverride !== null ? teDOverride : (spell.life + spellFadeDur);
 
   /* P12.1 书写前沿：笔尖沿墨迹按弧长走。
      进度用 spellGrow（已经生长到多少），不用秒 —— 这样 Bond 不同的墨迹是
@@ -3483,6 +3551,8 @@ function frame(now) {
   gl.uniform3f(U.uLight, 0.46, 0.78, 0.42);
   gl.uniform1f(U.uGrow, spellGrow);
   gl.uniform1f(U.uFade, spellFade);
+  gl.uniform1f(U.uTri, P.tri);
+  gl.uniform1f(U.uDecay, spellDecay);
   gl.uniform1f(U.uNrm, P.nrm);
   gl.uniform3fv(U.uPhase, P.phase);
   gl.uniform1f(U.uPhaseW, P.phaseW);
@@ -3556,7 +3626,7 @@ function frame(now) {
       hud.innerHTML =
         '<b>' + (STILL ? '—' : fps.toFixed(0)) + '</b> fps · ' + cw + '×' + ch +
         ' · ' + (P.steps | 0) + ' 步<br>' +
-        '年龄 <b>' + spellAge.toFixed(1) + '</b>/' + (spell.life + spell.fadeT).toFixed(1) + 's' +
+        '年龄 <b>' + spellAge.toFixed(1) + '</b>/' + (spell.life + spellFadeDur).toFixed(1) + 's' +
         ' · 生长 <b>' + spellGrow.toFixed(2) + '</b>' +
         ' · 键 <span class="warm">' + spell.bond.toFixed(2) + '</span><br>' +
         (ink.lastMeasure && ink.fired
@@ -3584,7 +3654,7 @@ function frame(now) {
         ' &nbsp; D <b>' + P.density.toFixed(2) + '</b>' +
         ' &nbsp; Fill <b>' + P.fill.toFixed(2) + '</b><br>' +
         // 时间轴：一眼看出"现在是生长中 / 峰值 / 消散"
-        '年龄 <b>' + spellAge.toFixed(2) + '</b>/' + (spell.life + spell.fadeT).toFixed(1) + 's' +
+        '年龄 <b>' + spellAge.toFixed(2) + '</b>/' + (spell.life + spellFadeDur).toFixed(1) + 's' +
         ' &nbsp; 生长 <b>' + spellGrow.toFixed(2) + '</b>' +
         ' &nbsp; 存活 <b>' + spellFade.toFixed(2) + '</b>' +
         ' &nbsp; 键 <span class="warm">' + spell.bond.toFixed(2) + '</span><br>' +
@@ -3761,6 +3831,10 @@ if (QS.get('phase') !== null && !isNaN(parseFloat(QS.get('phase')))) {
 // ?write=0 —— 关掉书写前沿（P12.1 的金标对照）。
 if (QS.get('write') !== null && !isNaN(parseFloat(QS.get('write')))) {
   P.penOn = parseFloat(QS.get('write')) > 0.5 ? 1 : 0;
+}
+// ?tri=0 —— 关掉三段生命周期与余烬，逐位回到 P12.1 的线性 fade。
+if (QS.get('tri') !== null && !isNaN(parseFloat(QS.get('tri')))) {
+  P.tri = parseFloat(QS.get('tri')) > 0.5 ? 1 : 0;
 }
 // ?cyl=1 —— 柱模式：关掉角向谱，只留径向剖面（真柱 vs 一片墙的诊断）。
 if (QS.get('cyl') !== null && !isNaN(parseFloat(QS.get('cyl')))) {
