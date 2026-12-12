@@ -1272,6 +1272,10 @@ const P = {
   shells: 2,
   rho0: 0.38,
   spread: 0.30,
+  // 壳厚 = **材料属性**，不是墨迹的读数（P10 裁决，与 v8.4 的 Cap 同构）。
+  // 墨迹点集只给「位置」不给「粗细」；Abel 反演出的峰宽全是尺子的 PSF：
+  // 理想 δ 圆（点精确在圆上）在同一核宽下读 0.059，而环读 0.059 —— 逐位相同。
+  // 换细核（h=0.012）两者一起缩到 0.014 量级，也不分化。见 tools/delta_probe.py。
   width: 0.052,
   fill: 0.05,
   /* 径向剖面谱（DCT8）。手绘路径**恒为 0**，理由与 penW 相同但更硬：
@@ -1355,7 +1359,13 @@ const P = {
   pa0: 1.0,
   pa1: 0.0,
   // 壳的位置/权重：由 Abel 反演写入（6.6）。shW=0 时走旧公式。
-  // 厚度（shWid）没有对应字段 —— 它仍然从 P.width 拿常量，因为测不出来。
+  // 厚度（shWid）**不是漏了，是裁决过**（P10）：
+  //   P8 当年写的是「δ 被 bin 0.0096 / 核 0.030 卡住，都读 0.02」——
+  //   那 0.02 其实是 peaks_of 判据写反的产物（走半高的条件要求「不再下降」，
+  //   一步都不走 ⇒ 所有峰退化成地板 0.012）。修好后读数分化了（0.020–0.064），
+  //   但**分化的是尺子不是墨迹**：理想 δ 圆与环读同一个数。
+  //   所以 δ 留在 P.width 是正确结论，只是理由从「技术限制」换成「数据里没有」。
+  // 副产判据：两壳间距 < 0.10 时 Abel 分不开（间距 0.06 读成两个错位 0.008 的峰）。
   shRho: new Float32Array(3),
   shWgt: new Float32Array(3),
   shN: 0,
@@ -2053,7 +2063,22 @@ function measureInk(strokes) {
           该放的是外轮廓（0.61/0.54），不是内侧那个（0.21/0.24）。
        ③ 柱模式（羽流）的壳半径已由 pbScale 随高度缩放，再叠峰壳会打架。 */
     const nShell = clamp(strokeCount, 1, 3);
-    const keep = (fillCov > 0.55) ? [] : pk.slice(Math.max(0, pk.length - nShell));
+    let keep = (fillCov > 0.55) ? [] : pk.slice(Math.max(0, pk.length - nShell));
+    /* 可分辨极限（P10 的副产，tools/delta_probe.py C 段）：Abel 在间距
+       < 0.10 时分不开两条壳 —— 两个相距 0.06 的 δ 环读成「0.745 / 0.753」
+       两个峰，位置各错 0.008，视觉上就是一个「位置偏了的厚壳」。
+       所以先把挨得太近的峰按峰高加权合并，再交给壳模型。
+       既有预设的最小间距是 0.24（法阵 0.30/0.54/0.78）⇒ 不触发、逐像素不变。 */
+    for (let i = keep.length - 2; i >= 0; i--) {
+      if (keep[i + 1].r - keep[i].r < 0.10) {
+        const a0 = keep[i].a, a1 = keep[i + 1].a, s = a0 + a1;
+        keep[i] = {
+          r: s > 1e-12 ? (a0 * keep[i].r + a1 * keep[i + 1].r) / s : keep[i].r,
+          a: s
+        };
+        keep.splice(i + 1, 1);
+      }
+    }
     const n = keep.length;
     const on = n >= 1 && !spineOn;
     const rhoA = [0, 0, 0], wgtA = [0, 0, 0];
@@ -2627,7 +2652,7 @@ function renderInkRead(M) {
     '键 <b>' + M.bond.toFixed(2) + '</b> &nbsp;' +
     '<span class="miss">生长 ' + M.sigma.toFixed(1) +
     '/s · 寿命 ' + M.life.toFixed(1) + 's</span><br>' +
-    '<span class="miss">未测：极向带宽 / 壳的厚度（Abel 峰宽被 bin 分辨率卡住，读到 0.02 是尺子的极限，不是笔宽）· 剖面形状 f(u) · 曝光 / 辉光（镜头）</span>';
+    '<span class="miss">未测：极向带宽 · 壳厚（裁决过：墨迹只给位置不给粗细，Abel 峰宽读的是 PSF 不是笔宽）· 曝光 / 辉光（镜头）</span>';
 }
 
 /* ---- 点火：把谱写进参数 ---- */
