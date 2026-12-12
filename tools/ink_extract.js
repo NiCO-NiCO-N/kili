@@ -16,7 +16,7 @@ const block = s.slice(a, b);
 // 桩：QS 只被 plumePts(?nl) 与 sigilPts(?jit) 读
 const QS = { get: k => (k === 'nl' ? '5' : k === 'jit' ? '0' : null) };
 
-const fn = new Function('QS', block + '\nreturn {ringPts,starPts,spiralPts,ellPts,discPts,plumePts,sigilPts};');
+const fn = new Function('QS', block + '\nreturn {ringPts,starPts,spiralPts,ellPts,discPts,plumePts,sigilPts,emberPts};');
 const F = fn(QS);
 
 const P = {
@@ -27,6 +27,7 @@ const P = {
   '椭圆': [F.ellPts(0.82, 0.42)],
   '法阵': F.sigilPts(),
   '羽流': F.plumePts(),
+  '焰': F.emberPts(),
 };
 
 const out = {};
