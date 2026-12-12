@@ -595,6 +595,18 @@ uniform float uDensity;
 uniform float uExposure;
 uniform vec3  uLight;
 uniform int   uSteps;
+/* P11：真法线开关。
+   旧版用 normalize(p)（从原点向外的径向）当法线 —— 于是柱、平躺环、多团
+   全被渲染成同一个球的光。几何早就分得开了（tools/variety.py：八预设两两
+   形状距离均值 0.709、0/28 对 < 0.08），是着色把它们抹平成了"一个发光球"。
+   uNrm=0 时逐位回到 normalize(p)，这是这一期的金标。 */
+uniform float uNrm;
+/* P11.2 相态：(晶, 等离, 流体)。三个权重全来自已测量的组合
+   （闭合 / 应力 / 曲率 / 覆盖 / 笔数），**不是 UI 手选的**。
+   Σ ≤ 0.85，剩下的份额留给中性的冷/热 ramp —— 相态是"在基材上加的痕迹"，
+   不是替换基材。uPhaseW=0 时整段不进，逐位等于 P10 的画面（金标）。 */
+uniform vec3  uPhase;
+uniform float uPhaseW;
 /* 时间轴（v8.4/v8.5 的 3D 版）
    uGrow —— 0→1，壳从中心长到满。不是"淡入"：半径真的在走，所以能看见"长出来"。
    uFade —— 1→0，存活度。衰减时整体变暗并向外膨胀（消散，不是关机）。 */
@@ -713,6 +725,50 @@ vec3 emission(vec3 p, float d) {
   // 中间调（d≈1）只有 0.5 倍 —— 高光才烧得出来，色调才留得住。
   float boost = d * d * 0.55;
   return c * (0.22 + 0.95 * T) * (0.25 + boost);
+}
+
+/* ---- 相态（P11.2）：同一笔墨迹长出的**不同物质** ----
+   基材（冷/热 ramp）是"什么温度"，相态是"什么状态"。两者不是一条轴：
+   环可以是热气体、也可以是晶；焰可以是气体、也可以是等离子。
+   下面三段的判据都在 JS 侧（measureInk）由已测量算出来，这里只负责"看起来像"。
+
+   为什么不做真折射/真色散：一次真正的色散要按波长重采样场（×3 成本），
+   而且体积雾里没有"面"可折射 —— 色散在这里只能是**边缘色相的滑移**，
+   那正好是三十条指令。 */
+vec3 phaseTint(vec3 c, vec3 p, float d, float rim, float T) {
+  // 晶：边缘硬、内部暗、整体偏冷。硬边用 d 的窄带做 —— 不读梯度，
+  // 因为 emission 阶段没有法线（法线只在 main 里、且只对 d>0.06 的步算）。
+  // 窄带 [0.55,1.15] 亮、[1.6,2.6] 再压暗 = "薄壳透光、厚处不透"。
+  if (uPhase.x > 0.001) {
+    vec3 crystal = c * vec3(0.58, 0.88, 1.38);
+    float edge = smoothstep(0.55, 1.15, d) * (1.0 - smoothstep(1.55, 2.55, d));
+    crystal *= mix(0.42, 1.40, edge);
+    // 色散（P11.3）：只在晶体上给满 —— 它是唯一有"硬表面"的相，
+    // 边缘的色相滑移才读得出是折射，而不是"颜色渐变"。
+    crystal = mix(crystal, crystal.zxy, 0.42 * rim);
+    c = mix(c, crystal, uPhase.x);
+  }
+  // 等离：拉丝 + 边缘紫。抖动的采样坐标必须**各向异性**：xz 快、y 慢，
+  // 出来的是竖向的丝，而不是一球电视雪花。turb 是三条正弦的乘积，
+  // 各向同性采样时它的等值面是"疙瘩"（每个方向都在变），只有把 y 拉长
+  // 才变成"丝"。时间项只让它慢慢向下漂，太快就读成噪声而不像流动。
+  if (uPhase.y > 0.001) {
+    float j = turb(vec3(p.x * 7.5, p.y * 2.0 - uTime * 1.6, p.z * 7.5));
+    vec3 plasma = c * (0.55 + 0.95 * j);
+    // 紫色只在**局部面朝向**上给（0.32 而不是 0.50）：给满的话轮廓一圈全是紫，
+    // 而轮廓的亮本来就该是"热的颜色"，不是"电离的颜色"。
+    plasma = mix(plasma, vec3(0.55, 0.30, 1.30) * max(d, 0.45), 0.32 * rim);
+    plasma = mix(plasma, plasma.zxy, 0.22 * rim);
+    c = mix(c, plasma, uPhase.y);
+  }
+  // 流体：亚表面透光 —— 中间调抬暖（光在内部散射后出来的颜色），
+  // 边缘压冷（薄处直接透过去）。慢、浊、没有硬边。
+  if (uPhase.z > 0.001) {
+    vec3 fluid = mix(c, c * vec3(1.24, 0.90, 0.70), smoothstep(0.12, 0.62, T));
+    fluid = mix(fluid, fluid * vec3(0.86, 1.04, 1.24), 0.38 * rim);
+    c = mix(c, fluid, uPhase.z);
+  }
+  return c;
 }
 
 /* ---- 场 ----
@@ -1081,10 +1137,71 @@ void main() {
         float dL  = fieldDensity(p + L * 0.28, uGrain);
         float lit = exp(-2.2 * dL * uDensity);
 
-        // 边缘发光：壳是球面，所以"侧影"处才厚。用径向当近似法线，两条指令换一个球体感。
+        // 边缘发光：旧版拿 normalize(p)（从原点向外的径向）当法线，所以壳是球面、
+        // "侧影"处才厚 —— 两条指令换一个球体感。这是八种形状看起来像同一个球
+        // 最直接的原因（见 PLAN_magic §2.1）。
         float rim = pow(1.0 - abs(dot(normalize(p + vec3(1e-5)), rd)), 2.2);
+        float shade = 0.62 + 0.72 * lit;
 
-        col += trans * emission(p, d) * a * (0.62 + 0.72 * lit) * (0.42 + 1.70 * rim);
+        /* P11.1：真法线 = 场的负梯度（前向差分，4 次采样）。
+           方向取负号：梯度指向密度**升高**的方向（往核里），法线要朝外。
+           步长 0.05 与壳厚同量级 —— 再小就采样到单个壳的心（法线在壳内翻转），
+           再大就把三层壳平均成一个球（又变回旧版）。
+
+           三条成本措施：
+           ① 门限 d>0.06：光几乎全来自高密度的那几步，薄雾那几步本来就
+              近似各向同性（法线 = 径向，与旧版同），不值得算；
+           ② 前向差分（原点 + 三个方向 = 4 次）而不是中心差分（6 次）：
+              法线位置偏 e/2，对软体积肉眼不可见；
+           ③ 求导用的场**不吃 grain**（第二参数传 0）。grain 是高频项：
+              wisp = pow(n,3.2)·4 的导数在 n 穿过 0.33 时是尖的，拿它求导
+              得到的是噪声法线（画面变脏），而壳的走向信息不含它。
+
+           ⚠ 一个必须先认清的事实：**共心壳的场，真法线就是径向**。
+           所以 rig 也换不换法线这件事，对着径向对称的预设（环/盘/涡/三瓣）
+           本来就没区别 —— 差别全在"场真的不是球"的地方（压扁、柱、脊线、
+           角向瓣）。实测逐像素差异：法阵 26.8%、涡 19.0%、盘 13.2%、
+           椭圆 6.8%，法阵的那些暗谷就是瓣与瓣之间的真实朝向。
+           ?nrm=2 是第三种档位：法线只进"面朝向"，轮廓仍用径向 ——
+           用来分辨"亮度变化"和"结构变化"各占多少。 */
+        if (uNrm > 0.5 && d > 0.06) {
+          float e = 0.05;
+          float g0 = fieldDensity(p, 0.0);
+          float gx = fieldDensity(p + vec3(e, 0.0, 0.0), 0.0) - g0;
+          float gy = fieldDensity(p + vec3(0.0, e, 0.0), 0.0) - g0;
+          float gz = fieldDensity(p + vec3(0.0, 0.0, e), 0.0) - g0;
+          float g2 = gx * gx + gy * gy + gz * gz;
+          // 均匀区（g2≈0）没有法线可言，退回旧式 —— 那里是雾，本来就没有面
+          if (g2 > 1e-9) {
+            vec3 nrm = -vec3(gx, gy, gz) * inversesqrt(g2);
+            // nrm=1：轮廓也换成真法线（结构最强，但"侧影发光"会挪到体内）
+            // nrm=2：轮廓保持径向（保留旧版的边缘光），只用真法线做面朝向
+            if (uNrm < 1.5) rim = pow(1.0 - abs(dot(nrm, rd)), 2.2);
+            /* 定向光：正对光源的层更亮、背光层更暗。
+               底给 0.70 而不是 0 —— 发光的体积没有"黑面"，背光只是"少一点"。
+               clamp 下限 −0.7：完全背光（ndl=−1）时乘 0.70−0.35=0.35，
+               再低会把体积的背侧压成剪影，看起来像不透明的实体。
+
+               用 smoothstep(0.06,0.16) 淡入而不是硬开关：门限 d>0.06 是成本
+               措施，但"哪一步刚好跨过 0.06"是任意的 —— 硬切会在体积里留下一层
+               亮度不同的小壳（实测法阵的边缘出现一圈沙粒状的带）。 */
+            float ndl = clamp(dot(nrm, L), -0.7, 1.0);
+            shade = (0.62 + 0.72 * lit) * mix(1.0, 0.70 + 0.50 * ndl,
+                                              smoothstep(0.06, 0.16, d));
+          }
+        }
+
+        vec3 em = emission(p, d);
+        /* 相态：与基材相乘之后再加一层。uPhaseW=0 时 em 不变 —— 逐位金标。
+           T 在这里重算一遍（emission 内部的那个没有暴露出来）：4 条指令，
+           换来"相态不许改动温度"这条分界 —— 相态只能改材质，不能改读数。 */
+        if (uPhaseW > 0.5) {
+          float tp = 1.0 - exp(-d * 1.05);
+          float Tp = mix(tp * (1.0 - 0.85 * tp), tp * tp, uHeat);
+          em = phaseTint(em, p, d, rim, Tp);
+        }
+
+        col += trans * em * a * shade * (0.42 + 1.70 * rim);
         trans *= 1.0 - a;
         if (trans < 0.008) break;
       }
@@ -1218,7 +1335,8 @@ const U = locs(progScene, [
   'uSA','uSC','uSS','uNorm','uCyl','uTwist','uSpin','uSquash',
   'uHeat','uGrain','uCore','uHole','uPenW','uPolPhi0','uDensity','uExposure',
   'uAniso','uAxis',
-  'uLight','uSteps','uGrow','uFade',
+  'uLight','uSteps','uGrow','uFade','uNrm',
+  'uPhase','uPhaseW',
   'uTE','uTEW','uTED','uTAge',
   'uFl','uFlS','uFlW',
   'uSp','uSpW',
@@ -1372,6 +1490,13 @@ const P = {
   shW: 0.0,
   aniso: 1.0,
   axis: 0.0,
+  // P11：真法线。0=关（旧）1=轮廓也换 2=只换面朝向、轮廓留径向（**默认**）。
+  // 默认选 2 不是因为"折中"，是因为两条量的来源不同：轮廓的亮是**光的路径长度**
+  // （壳在侧影处最厚），那是径向近似唯一真正对的地方；面朝向才是场自己的法线。
+  nrm: 2.0,
+  // P11.2：相态权重（晶/等离/流）。默认关到 0 权（ignite 后由测量写入）。
+  phase: new Float32Array(3),
+  phaseW: 1.0,
   density: 1.4,
   exposure: 1.8,
   bloom: 1.50,
@@ -2477,6 +2602,28 @@ function measureInk(strokes) {
   const loop   = closed ? 0.28 : 0;
   const dilute = 1 + 0.22 * (strokeCount - 1);
 
+  /* ---- 相态（P11.2）：把「一种物质」拆成三种，用的全是已有读数 ----
+     PLAN_magic §4 的三条判据：
+       晶   闭合 + 应力高          —— 回路把能量锁住、笔在拧介质 ⇒ 硬边、内部暗
+       等离 开放 + 曲率高 + 单笔   —— 一次挥洒，能量来不及停 ⇒ 拉丝、边缘紫
+       流   填满 + 应力低          —— 大量反应物摊开、不拧 ⇒ 亚表面透光、内部浊
+     写成**连续**权重而不是 if：硬门槛会让一个刚好压线的墨迹在材质上突跳
+     （阈值都是同一批读数，改一点曲率就换相，等于材质成了曲率的函数）。
+     多笔削弱晶体：一笔是"刻"，一笔一笔描是"仪式"（与 dilute 同一个道理）。 */
+  const wCry = clamp((stress - 0.42) / 0.38, 0, 1)
+             * (closed ? 1.0 : 0.30)
+             * (1 - 0.45 * clamp((strokeCount - 1) / 2, 0, 1));
+  const wPla = clamp((curv - 1.30) / 0.90, 0, 1)
+             * (closed ? 0.0 : 1.0)
+             * (strokeCount === 1 ? 1.0 : 0.55);
+  const wFlu = clamp((fillCov - 0.30) / 0.25, 0, 1)
+             * clamp((0.55 - stress) / 0.40, 0, 1);
+  // Σ 上限 0.85：剩下的份额留给"中性的热气体"（现在的冷/热 ramp）。
+  // 不封顶的话三相一叠就把基材吃光，八个预设又退回同一种物质 —— 只是换了个颜色。
+  const phSum = wCry + wPla + wFlu;
+  const phK = phSum > 0.85 ? 0.85 / phSum : 1.0;
+  const phase = [wCry * phK, wPla * phK, wFlu * phK];
+
   // ---- Bond：决定时间轴的形状（v8.4）----
   // 有键就憋住（长得慢、活得久），无键就炸开（瞬间长满、很快散）。
   // 三个可测来源，都是"能量停下来"的地方：
@@ -2495,6 +2642,8 @@ function measureInk(strokes) {
     anisoRaw, axisRaw, aim, gap: gapMin, fillCov, curv, chir, closed, hollow,
     AH, PH, bestM, bestA, specPeak, peakM, hasStruct,
     stress, struct, charge, burst, loop, dilute, bond,
+    // 相态权重（晶/等离/流），Σ ≤ 0.85，余下的份额是中性热气体（着色用）
+    phase,
 
     // → 参数
     shells: clamp(strokeCount, 1, 3),
@@ -2652,7 +2801,13 @@ function renderInkRead(M) {
     '键 <b>' + M.bond.toFixed(2) + '</b> &nbsp;' +
     '<span class="miss">生长 ' + M.sigma.toFixed(1) +
     '/s · 寿命 ' + M.life.toFixed(1) + 's</span><br>' +
-    '<span class="miss">未测：极向带宽 · 壳厚（裁决过：墨迹只给位置不给粗细，Abel 峰宽读的是 PSF 不是笔宽）· 曝光 / 辉光（镜头）</span>';
+    // 相态：三个权重（Σ≤0.85，余下是中性热气体）。它是**着色**的读数，
+    // 不是形态 —— 所以和"热/键"排在一起，而不是和"壳/剖面"一起。
+    '相 <b>' + M.phase[0].toFixed(2) + '</b>/' +
+    M.phase[1].toFixed(2) + '/' + M.phase[2].toFixed(2) +
+    ' &nbsp;<span class="miss">晶/浆/流</span><br>' +
+    '<span class="miss">未测：极向带宽 · 壳厚（裁决过：墨迹只给位置不给粗细，Abel 峰宽读的是 PSF 不是笔宽）· ' +
+    '色散强度（三种相态给的，但那个比例是手写的）· 曝光 / 辉光（镜头）</span>';
 }
 
 /* ---- 点火：把谱写进参数 ---- */
@@ -2739,6 +2894,11 @@ function ignite() {
   P.grain   = M.grain;
   P.core    = M.core;
   P.heat    = M.heat;
+  // 相态：整条权重一起过边界（§7.5）。它是**测量**，不是设定 ——
+  // 所以 ignite 之后面板上没有对应的滑杆，只有读数。
+  P.phase[0] = M.phase[0];
+  P.phase[1] = M.phase[1];
+  P.phase[2] = M.phase[2];
 
   // 时间轴也从这一笔墨迹长出来。σ 与 Life 都只依赖 Bond，
   // 所以"同一笔墨迹只能有一种节奏"，和"只能有一种温度"是同一条纪律。
@@ -3241,6 +3401,9 @@ function frame(now) {
   gl.uniform3f(U.uLight, 0.46, 0.78, 0.42);
   gl.uniform1f(U.uGrow, spellGrow);
   gl.uniform1f(U.uFade, spellFade);
+  gl.uniform1f(U.uNrm, P.nrm);
+  gl.uniform3fv(U.uPhase, P.phase);
+  gl.uniform1f(U.uPhaseW, P.phaseW);
   gl.uniform1fv(U.uTE, P.te);
   gl.uniform1f(U.uTEW, P.teW);
   gl.uniform1f(U.uTED, P.teD);
@@ -3499,6 +3662,17 @@ if (QS.get('shw') !== null && !isNaN(parseFloat(QS.get('shw')))) {
 // ?grain=0 —— 关掉噪声（域位移 + 丝缕），诊断「竖条纹是不是噪声揉出来的」。
 if (QS.get('grain') !== null && !isNaN(parseFloat(QS.get('grain')))) {
   P.grain = Math.max(0, Math.min(1, parseFloat(QS.get('grain'))));
+}
+// ?nrm=0 关、=1 全开（轮廓也换）、=2 只换"面朝向"、轮廓仍用径向。
+// 这不是形态旋钮：真法线没有"强度"，只有"哪一项用它"。三档是为了把
+// "亮度变化"和"结构变化"分开量（见 shape_probe.py 的折点数）。
+if (QS.get('nrm') !== null && !isNaN(parseFloat(QS.get('nrm')))) {
+  P.nrm = Math.max(0, Math.min(2, parseFloat(QS.get('nrm'))));
+}
+// ?phase=0 —— 关掉相态（P11.2 的金标对照，应当逐位回到 P10 的着色）。
+// 它也不是旋钮：相态只能从测量的组合来，手选就是"面板上又一个绕过后门的入口"。
+if (QS.get('phase') !== null && !isNaN(parseFloat(QS.get('phase')))) {
+  P.phaseW = parseFloat(QS.get('phase')) > 0.5 ? 1 : 0;
 }
 // ?cyl=1 —— 柱模式：关掉角向谱，只留径向剖面（真柱 vs 一片墙的诊断）。
 if (QS.get('cyl') !== null && !isNaN(parseFloat(QS.get('cyl')))) {

@@ -957,6 +957,54 @@
     平顶就是实心，多峰就是几层圈。</span></div>
 </div>
 
+<h2>身体 · 法线是假的，轮廓倒是真的</h2>
+<div class="note">
+  <div class="row"><span class="k">为什么要动着色</span>
+    <span><code>rim</code> / <code>lit</code> 一直在用 <code>normalize(p)</code> 当法线 ——
+    那是「从原点向外的径向」，不是场的法线。于是柱、平躺环、多团全被渲染成
+    <b>同一个球的光</b>。而 <code>tools/variety.py</code> 早就量出来几何并不共线
+    （八预设两两形状距离均值 0.709、0/28 对 &lt; 0.08）——
+    所以"八个预设看着像同一种东西"这件事，是着色干的。</span></div>
+  <div class="row"><span class="k">但有一条必须先认</span>
+    <span><b>共心壳的场，真法线就是径向。</b>所以换不换法线，对径向对称的预设
+    （环 / 盘 / 涡 / 三瓣）本来就没有区别 —— 差别全在"场真的不是球"的地方：
+    压扁、柱、脊线、角向瓣。逐像素差异：<b>法阵 26.8%</b> · 涡 19.0% ·
+    盘 13.2% · 羽流 9.5% · 椭圆 6.8%。法阵的那些暗谷就是瓣与瓣之间的真实朝向。</span></div>
+  <div class="row"><span class="k">轮廓不换、面朝向换</span>
+    <span>默认取 <code>nrm=2</code>：<b>轮廓仍用径向</b>，法线只进"面朝向"
+    <code>0.70 + 0.50·(n̂·L)</code>。理由不是折中 ——
+    轮廓的亮其实是<b>光的路径长度</b>（壳在侧影处最厚），那是径向近似唯一真正对的地方；
+    "面朝向"才是场自己的法线该管的事。<code>nrm=1</code> 连轮廓也换，
+    画面会整体变暗、侧影的亮挪进体内。</span></div>
+  <div class="row"><span class="k">三条成本措施</span>
+    <span>① 只对 <code>d &gt; 0.06</code> 算（光几乎全来自高密度的几步）；
+    ② 前向差分 4 次采样，不是中心差分 6 次；③ 求导的场<b>不吃 grain</b> ——
+    <code>wisp = pow(n,3.2)·4</code> 的导数在 <code>n ≈ 0.33</code> 处是尖的，
+    拿它求导得到的是噪声法线。门限用 <code>smoothstep(0.06,0.16)</code> 淡入：
+    硬切会在体积里留下一层亮度不同的壳（法阵边缘那一圈沙粒）。</span></div>
+  <div class="row"><span class="k">相态：一种物质变三种</span>
+    <span>三个权重全由<b>已有读数</b>组合，不新增测量量、面板上也没有滑杆：<br>
+    　<b>晶</b>　闭合 + 应力高 ⇒ 硬边、内部暗、冷、边缘色散<br>
+    　<b>等离</b>　开放 + 曲率高 + 单笔 ⇒ 竖丝、边缘紫<br>
+    　<b>流</b>　填满 + 应力低 ⇒ 亚表面抬暖、边缘压冷<br>
+    Σ 封顶 0.85，余下是中性热气体（冷/热 ramp）—— 相态是在基材上加的痕迹，
+    不是替换基材。实测权重：环 <code>0.30/0/0</code>、法阵 <code>0.15/0/0</code>、
+    涡与焰 <code>0.20/0.65/0</code>、盘 <code>0.20/0.65/0</code>。
+    等离的抖动采样坐标必须<b>各向异性</b>（xz 快、y 慢），否则出来是一球电视雪花。</span></div>
+  <div class="row"><span class="k">诚实的一条数字</span>
+    <span><code>tools/shape_probe.py</code> 的<b>局部对比度</b>（|∇²| 均值 ÷ 亮度均值）
+    只动了：环 <b>+5.1%</b>、法阵 <b>+5.3%</b>、羽流 +1.7%、涡 <b>−4.4%</b>。
+    ⇒ <b>着色这一层几乎没有改变"像不像魔法"</b>，它只是把几何里已有的结构
+    还回去一点点。真正缺的是「时间」（一次发生）和「世界」（尺度）——
+    见 <code>PLAN_magic.md</code> 的 P12 / P13。</span></div>
+  <div class="row"><span class="k">金标</span>
+    <span><code>?nrm=0&amp;phase=0</code> 逐像素 <b>0/348000、max=0</b>（涡、法阵各验一次）。
+    <code>?nrm=</code> 三档：0 关 / 1 轮廓也换 / 2 只换面朝向；
+    <code>?phase=0</code> 关相态 —— 两条都是<b>对照</b>，不是旋钮。</span></div>
+  <img src="p11_cmp.png" alt="P11 新旧对照：上旧下新，环/法阵/涡/羽流"
+       style="max-width:100%;margin:14px auto 6px;display:block">
+</div>
+
 <div class="note">
   <div class="row"><span class="k">测什么</span>
     <span>笔数 → 壳数 · 质心 → 原点 · rMean → 半径 · rStd → 壳间距/颗粒 · 协方差 → 各向异性 + 主轴 ·
