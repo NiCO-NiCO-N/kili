@@ -1073,6 +1073,41 @@
        style="max-width:100%;margin:6px auto 6px;display:block">
 </div>
 
+<h2>世界层 · 尺度感来自参照物，不来自物体</h2>
+<div class="note">
+  <div class="row"><span class="k">为什么必须做这一层</span>
+    <span>前 12 期改的全是<b>场</b>：形状、材质、时间。但一团发光体积在纯黑背景里
+    <b>没有大小可言</b> —— 它可以是 1 米，也可以是 1 公里。人眼读尺度靠参照物：
+    地面、尘埃、它挡住了什么。<br>
+    所以这一层不是"加特效"，是把<b>世界</b>补上：场之外唯一被允许存在的信息。</span></div>
+  <div class="row"><span class="k">地面</span>
+    <span>解析平面 <code>y = −1.06</code>，由包围球半径 1.22 推出来（场的下半身刚好压在地上），
+    不是美术值。三条先后关系必须一起做对，否则光会穿地：地面比体积近 ⇒ <code>dt=0</code>
+    （每步 <code>a=1−exp(0)=0</code>，白跑但不产生颜色）；地面落在体积里 ⇒ march 终点提前；
+    朝上或 <code>world=0</code> ⇒ 一切照旧。<br>
+    远处用 <code>exp(−(r−1.3)·0.72)</code> <b>压暗</b>而不是淡到背景 ——
+    淡到背景会把"地面"变成"一团光晕"，压暗才是"远处没被照亮"。</span></div>
+  <div class="row"><span class="k">接触光斑是「印子」不是「光晕」</span>
+    <span>光斑的形状不手调：<code>groundLight(r) = Σ w<sub>k</sub>·exp(−((r−ρ<sub>k</sub>)/1.7w<sub>k</sub>)²)</code>
+    —— 场上有什么壳，地上就印出几圈。盘印一圈、羽流印三圈同心环。<br>
+    <b>这里踩了一个成本坑</b>：第一版直接调 <code>fieldDensity(gp)</code>，那个巨型函数被复制出
+    第二个调用点 ⇒ SwiftShader 的寄存器分配掉档，<b>单帧 57s → 110s+</b>（超时、空图，
+    而且看起来像"新代码变慢"）。改成只算径向后 51s，比改动前还快。<br>
+    代价要写清楚：地面的印子<b>丢了角向结构</b>（三瓣印出来是一圈，不是三瓣）。</span></div>
+  <div class="row"><span class="k">尘埃与镜头</span>
+    <span>尘埃是屏幕空间三层哈希点（不同尺度 / 不同漂移速度 ⇒ 有视差），
+    亮度吃 <code>uFade</code> 与 <code>uEmber</code>：主体亮时它被照亮，烬段它被"烧起来"更亮。
+    近处那层加在合成之后，否则会被自己的场挡掉。<br>
+    镜头呼吸 0.010 的视差（对半径 1.2 的场约 0.8%）—— 再大就是手持晃动。</span></div>
+  <div class="row"><span class="k">纪律与金标</span>
+    <span>世界层的每一行都标 <code>// WORLD:</code>，且<b>不许反过来改变场的形状</b>：
+    它不碰 <code>sum</code>、不碰 <code>q</code>、不改任何场参数。
+    验收就一条：<code>?world=0</code> 逐像素 <b>0/348000、max=0</b>（对 P12）。<br>
+    纯场美学是这个项目前 12 期的全部内容 —— 不能被一层地面悄悄改掉，所以它必须可关。</span></div>
+  <img src="p13_cmp.png" alt="世界层：world=0 与 world=1 的四个预设"
+       style="max-width:100%;margin:14px auto 6px;display:block">
+</div>
+
 <div class="note">
   <div class="row"><span class="k">测什么</span>
     <span>笔数 → 壳数 · 质心 → 原点 · rMean → 半径 · rStd → 壳间距/颗粒 · 协方差 → 各向异性 + 主轴 ·
