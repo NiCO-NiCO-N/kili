@@ -644,6 +644,19 @@ uniform float uGroundY;   // 地面高度（负值）。由包围球推，不是
 uniform float uGlowR;     // 接触光斑半径（读数量：最外壳半径 + 一点余量）
 uniform float uEmber;     // P12 的烬强度（0..1）。世界层拿它点亮尘埃与光斑。
 
+/* ---- P14 多体 ----
+   一笔墨迹**画成了两个分开的团**时，场就该是两团。注意这是「数量」不是「形状」：
+   壳、谱、剖面全都还是同一套，只是被复制到第二个位置、按两簇的半径比缩放。
+   这是这一维唯一没被用过的自由度 —— 前面 13 期全部在调"一个团长什么样"。
+
+   实现用 **Voronoi 分片**：每个采样点只算离它近的那个核。
+   不分区的话场函数要算两遍（直接 ×2 成本），而分界面上两边密度都≈0，
+   把两个核切成两半是**看不出来**的 —— 这是这条捷径成立的全部理由。
+   uMulti=0 时整段不进，逐位等于单核画面（金标）。 */
+uniform float uMulti;
+uniform vec3  uC2;    // 第二核的世界坐标（第一核恒在原点：所有派生坐标都以质心为原点）
+uniform float uS2;    // 第二核的尺度 = 两簇半径之比
+
 /* 时间基（P3）：grow/fade 只能画「立刻升满 → 长平台 → 线性掉」这一族，
    因为升段是指数、降段是直线、峰位只能在 L 上。所以
      火焰「先升后降」、脉动「治愈/结界」、双峰「连锁爆炸」全都写不出来。
@@ -805,8 +818,16 @@ vec3 phaseTint(vec3 c, vec3 p, float d, float rim, float T) {
 /* ---- 场 ----
    grainAmt 分开传：表面要平滑，光晕才要满噪声 */
 float fieldDensity(vec3 p, float grainAmt) {
+  /* P14：先按中垂面选核，再进同一套壳/谱逻辑。
+     uMulti=0 ⇒ pv=p、sc=1，下面逐位不变（除以 1.0 是精确的）。 */
+  vec3 pv = p;
+  float sc = 1.0;
+  if (uMulti > 0.5) {
+    if (dot(p - 0.5 * uC2, uC2) > 0.0) { pv = p - uC2; sc = uS2; }
+  }
+
   // 压扁 / 拉长（3D 新增：2D 里没有第三个轴可压）
-  vec3 q = vec3(p.x, p.y * uSquash, p.z);
+  vec3 q = vec3(pv.x, pv.y * uSquash, pv.z) / sc;
 
   // 消散：旧版只随 uFade 膨胀；三段式改用独立的 uDecay，
   // 因此盛期脉动（uFade 在 1 附近小幅起伏）不会误动几何。
@@ -1262,7 +1283,10 @@ void main() {
     if (tp > 0.0) tPl = tp;
   }
 
-  if (hitSphere(ro, rd, BOUND, t0, t1)) {
+  /* P14：两核时包围球必须变大（第二核按定义在圆的另一边，可能跑出 1.22）。
+     uMulti=0 时 bnd 就是 BOUND 本身（不是"约等于"）。 */
+  float bnd = (uMulti > 0.5) ? (BOUND * uS2 + length(uC2)) : BOUND;
+  if (hitSphere(ro, rd, bnd, t0, t1)) {
     t0 = max(t0, 0.0);
     /* tEnd ≤ t0 意味着地面整片挡在体积前面：dt=0 ⇒ 每步 a = 1−exp(0) = 0，
        循环白跑但不产生任何颜色。比分一个 if 更省事，也保证 uWorld=0 时
@@ -1370,6 +1394,11 @@ void main() {
          这是把"无限平面"画成"看上去无限"的唯一办法 —— 否则
          y=−1.06 的地平线会是一条横穿画面的直线。 */
       float dAbove = groundLight(length(gp.xz));
+      /* P14：第二核在地上也要有自己的印子 —— 否则两团光只有一团落地，
+         「两个东西」这件事立刻退回成「一个东西 + 一个影子」。 */
+      if (uMulti > 0.5) {
+        dAbove += groundLight(length(vec2(gp.x - uC2.x, gp.z - uC2.z)) / max(uS2, 0.35));
+      }
       bg = mix(bg, groundColor(gp, dAbove), smoothstep(9.0, 2.4, length(gp.xz)));
     }
     // 尘埃的亮度跟着这次事件：主体在发光 ⇒ 亮；剩余烬 ⇒ 更亮一点（被烧起来的灰）
@@ -1511,6 +1540,7 @@ const U = locs(progScene, [
   'uAniso','uAxis',
   'uLight','uSteps','uGrow','uFade','uTri','uDecay','uNrm',
   'uWorld','uGroundY','uGlowR','uEmber',
+  'uMulti','uC2','uS2',
   'uPhase','uPhaseW',
   'uPen','uPenOn',
   'uTE','uTEW','uTED','uTAge',
@@ -1686,6 +1716,13 @@ const P = {
   world: 1.0,
   groundY: -1.06,
   glowR: 0.95,
+  /* P14 多体：multi 是**测量结果**，不是滑杆。默认 1 只是"允许"，
+     真正的开关是 measureInk 里那个「两簇真的分开」的判据。
+     c2 = 第二核位置（世界坐标），s2 = 它的尺度。 */
+  multiOn: 1.0,   // 允许开关（?multi=0 关掉；关掉时即使测出两簇也只渲染一团）
+  multi: 0.0,     // 生效值（每帧由测量写：multiOn && 测出两簇）
+  c2: new Float32Array(3),
+  s2: 1.0,
   density: 1.4,
   exposure: 1.8,
   bloom: 1.50,
@@ -1732,6 +1769,13 @@ const PRESETS = {
   // 换成 u^1（= discPts）就是平顶 0.83/0.84/0.87/0.58。
   // 前面七个预设没有一个的剖面是「衰减」—— 所以 P8 之后「形状」这一维
   // 一直没东西可测。它把这维的 9 个 DCT 系数第一次变成可测量的。
+  /* 「双子」不是新图案，是**第一个能测出"两个团"的墨迹** ——
+     前面八个预设的单簇占比都是 100%，P14 的判据一次都没触发过。
+     两个半径 0.30 的环，圆心在 x=±0.40：中心距 0.80 vs 0.8·(rA+rB)=0.48 ⇒ 触发。
+     换成两个挨着的半圆就是 0.36 < 0.48 ⇒ 不触发（组内对照）。 */
+  '双子': { ink: twinPts,
+            exposure: 2.2, bloom: 1.7,
+            cam: { yaw: 0.42, pitch: 0.34, dist: 3.30 } },
   '焰':   { ink: emberPts,
             exposure: 1.05, bloom: 1.6,
             cam: { yaw: 0.72, pitch: 0.30, dist: 3.15 } }
@@ -2126,6 +2170,97 @@ function measureInk(strokes) {
   let W = 0, cx = 0, cy = 0;
   for (const p of pts) { W += p.w; cx += p.w * p.x; cy += p.w * p.y; }
   cx /= W; cy /= W;
+
+  /* ---- 1b. P14 双核：2-means 判断"这笔墨迹是不是画成了两个团" ----
+     种子取「离质心最远的一点」与「离它最远的一点」—— 不取随机数：
+     同一笔墨迹每次点火必须逐位一致（与脉动相位取手性同理）。
+
+     判定之后**只留第一簇的点**继续走完整个测量链：形状（壳/谱/剖面）从一团量出来，
+     数量（2）从簇数来。反过来做（两簇一起量）会把两团的距离当成"壳的位置"，
+     量出来是一个又大又扁的东西 —— 那不是"写了两遍"，那是"一个怪形状"。 */
+  let multi = 0, c2x = 0, c2y = 0, s2 = 1, sep = 0;
+  {
+    const rel = pts.map(p => ({ x: p.x - cx, y: p.y - cy }));
+    let ax = 0, ay = 0, best = -1;
+    for (const p of rel) {
+      const d = p.x * p.x + p.y * p.y;
+      if (d > best) { best = d; ax = p.x; ay = p.y; }
+    }
+    let bx = ax, by = ay;
+    best = -1;
+    for (const p of rel) {
+      const d = (p.x - ax) ** 2 + (p.y - ay) ** 2;
+      if (d > best) { best = d; bx = p.x; by = p.y; }
+    }
+    let ax1 = ax, ay1 = ay, ax2 = bx, ay2 = by;
+    for (let it = 0; it < 12; it++) {
+      let n1 = 0, n2 = 0, s1x = 0, s1y = 0, s2x = 0, s2y = 0;
+      for (const p of rel) {
+        if ((p.x - ax1) ** 2 + (p.y - ay1) ** 2 <= (p.x - ax2) ** 2 + (p.y - ay2) ** 2) {
+          n1++; s1x += p.x; s1y += p.y;
+        } else { n2++; s2x += p.x; s2y += p.y; }
+      }
+      if (!n1 || !n2) break;
+      ax1 = s1x / n1; ay1 = s1y / n1; ax2 = s2x / n2; ay2 = s2y / n2;
+    }
+    let ra = 0, rb = 0, na = 0, nb = 0;
+    for (const p of rel) {
+      const d1 = Math.hypot(p.x - ax1, p.y - ay1);
+      const d2 = Math.hypot(p.x - ax2, p.y - ay2);
+      if (d1 <= d2) { ra += d1; na++; } else { rb += d2; nb++; }
+    }
+    ra = na ? ra / na : 0;
+    rb = nb ? rb / nb : 0;
+    sep = Math.hypot(ax2 - ax1, ay2 - ay1);
+
+    /* 门槛：**两簇之间真的空着一段**，不是"2-means 分出了两半"。
+       第一版用了 `sep > 0.8·(rA+rB)` —— 那是错的，而且错得很有教益：
+       k-means 对任何一团点都会劈成两半，劈出来的中心距天然就接近该团的尺度，
+       于是九个预设**全部**触发（tools/multi_probe.py 第一版的输出）。
+       能区分"两个团"和"一个团被劈开"的只有投影上的空带：
+       一个团在任何方向上的投影都连续，两个团之间有一段真的没有点。
+
+       这个判据还有个好处：它和 Voronoi 分片是同一件事 ——
+       判据说"这里空"，分片就切在这里，所以接缝永远落在密度为 0 的地方。 */
+    const ux = (ax2 - ax1) / Math.max(sep, 1e-6);
+    const uy = (ay2 - ay1) / Math.max(sep, 1e-6);
+    const mxc = (ax1 + ax2) * 0.5, myc = (ay1 + ay2) * 0.5;
+    const tv = rel.map(q => (q.x - mxc) * ux + (q.y - myc) * uy);
+    const lo = Math.min(...tv), hi = Math.max(...tv);
+    const span = Math.max(hi - lo, 1e-6);
+    const NB = 28, hist = new Int32Array(NB);
+    for (const t of tv) {
+      hist[Math.min(NB - 1, Math.max(0, Math.floor((t - lo) / span * NB)))]++;
+    }
+    let peak = 0;
+    for (let i = 0; i < NB; i++) if (hist[i] > peak) peak = hist[i];
+    const emptyThr = Math.max(1, 0.06 * peak);
+    const b0 = Math.min(NB - 1, Math.max(0, Math.floor((0 - lo) / span * NB)));
+    let L = b0, R = b0;
+    while (L > 0 && hist[L - 1] <= emptyThr) L--;
+    while (R < NB - 1 && hist[R + 1] <= emptyThr) R++;
+    /* 空带两侧都必须真的有东西 —— 否则那只是"图形的边缘"，
+       任何一团点都能在两端凑出一个空箱。 */
+    const hasL = L > 0 && hist[L - 1] > emptyThr;
+    const hasR = R < NB - 1 && hist[R + 1] > emptyThr;
+    const gapW = (hasL && hasR) ? (R - L + 1) / NB : 0;
+    const share = Math.min(na, nb) / Math.max(1, na + nb);
+
+    if (gapW >= 0.10 && hist[b0] <= emptyThr && share >= 0.20 &&
+        ra > 0.02 && rb > 0.02) {
+      multi = 1;
+      c2x = ax2 - ax1;
+      c2y = ay2 - ay1;
+      s2 = clamp(rb / ra, 0.55, 1.8);
+      // 第一簇之外的点全部丢掉，测量以一个团为基准；原点也搬到第一簇的质心
+      for (let i = pts.length - 1; i >= 0; i--) {
+        const px = pts[i].x - cx, py = pts[i].y - cy;
+        if (Math.hypot(px - ax1, py - ay1) > Math.hypot(px - ax2, py - ay2)) pts.splice(i, 1);
+      }
+      cx += ax1;
+      cy += ay1;
+    }
+  }
 
   // ---- 2. 相对坐标 / 极坐标 / 二阶矩 ----
   let mxx = 0, mxy = 0, myy = 0, rSum = 0, r2Sum = 0;
@@ -2831,6 +2966,7 @@ function measureInk(strokes) {
     anisoRaw, axisRaw, aim, gap: gapMin, fillCov, curv, chir, closed, hollow,
     AH, PH, bestM, bestA, specPeak, peakM, hasStruct,
     stress, struct, charge, burst, loop, dilute, bond,
+    multi, c2x, c2y, s2, sep,
     // 相态权重（晶/等离/流），Σ ≤ 0.85，余下的份额是中性热气体（着色用）
     phase,
 
@@ -3083,6 +3219,17 @@ function ignite() {
   P.density = M.density;
   P.grain   = M.grain;
   P.core    = M.core;
+  /* P14：多体只在"测量说有两簇"且开关允许时生效。
+     第二核的映射与墨迹同源（平面图形 ink.y → +z），写错就是两个场错位。 */
+  P.multi = (M.multi && P.multiOn > 0.5) ? 1 : 0;
+  if (P.multi > 0.5) {
+    P.c2[0] = M.c2x;
+    P.c2[1] = 0;
+    P.c2[2] = M.c2y;
+    P.s2 = M.s2;
+  } else {
+    P.c2[0] = 0; P.c2[1] = 0; P.c2[2] = 0; P.s2 = 1.0;
+  }
   P.heat    = M.heat;
   // 相态：整条权重一起过边界（§7.5）。它是**测量**，不是设定 ——
   // 所以 ignite 之后面板上没有对应的滑杆，只有读数。
@@ -3180,6 +3327,14 @@ function updateInkButtons() {
 /* ---- 一键试：合成墨迹 ----
    这不是图案库 —— 它是"测量函数的输入样例"。
    每个形状都是极坐标里一条线，点进去仍然走同一条 measureInk。 */
+/* 「双子」的墨迹：两个分开的圆。不合并成一条笔画 ——
+   笔画之间的顺序对书写前沿有用，断开的两笔才是两件事。 */
+function twinPts() {
+  const shift = (pts, dx) => pts.map(p => ({ x: p.x + dx, y: p.y }));
+  return [{ pts: shift(ringPts(0.30), -0.40) },
+          { pts: shift(ringPts(0.30), 0.40) }];
+}
+
 function ringPts(r, n = 200) {
   const p = [];
   for (let i = 0; i <= n; i++) {
@@ -3610,11 +3765,29 @@ function frame(now) {
     velPitch *= Math.pow(0.0025, dt);
   }
 
+  /* P14：生效值**每帧**从测量重算。
+     写死在 applyMeasure 里会被 URL 覆盖反超 —— 点火发生在页面初始化时，
+     而 `?multi=0` 是在 URL 参数段才读的，于是覆盖永远晚一步。
+     症状很具体：`twin` 与 `twin&multi=0` 两张图**逐位相同**（同一份文件大小）。
+     这类"顺序"bug 不会报错，只会让金标静默失效。 */
+  const mz = ink.lastMeasure;
+  P.multi = (mz && mz.multi && P.multiOn > 0.5) ? 1 : 0;
+  if (P.multi > 0.5) {
+    P.c2[0] = mz.c2x; P.c2[1] = 0; P.c2[2] = mz.c2y; P.s2 = mz.s2;
+  } else {
+    P.c2[0] = 0; P.c2[1] = 0; P.c2[2] = 0; P.s2 = 1.0;
+  }
+
   // 相机基
+  /* P14：两核时**看两核的中点**，否则第二团会被推出画面。
+     multi=0 时 tx/ty/tz 恰为 0，下面的算术与改动前逐位相同。 */
+  const tx = P.multi > 0.5 ? P.c2[0] * 0.5 : 0;
+  const ty = P.multi > 0.5 ? P.c2[1] * 0.5 : 0;
+  const tz = P.multi > 0.5 ? P.c2[2] * 0.5 : 0;
   const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
-  let px = cam.dist * cp * Math.sin(cam.yaw);
-  let py = cam.dist * sp;
-  let pz = cam.dist * cp * Math.cos(cam.yaw);
+  let px = tx + cam.dist * cp * Math.sin(cam.yaw);
+  let py = ty + cam.dist * sp;
+  let pz = tz + cam.dist * cp * Math.cos(cam.yaw);
 
   /* WORLD: 极轻的镜头呼吸。它不是"魔法的一部分"，是"看着魔法的人"在呼吸。
      幅度 0.010（对着半径 1.2 的场，约 0.8% 视差）—— 再大就是手持晃动。
@@ -3625,9 +3798,9 @@ function frame(now) {
     pz += Math.cos(t * 0.37) * 0.010;
   }
 
-  // 相机基：forward = -normalize(pos)，right = normalize(cross(forward, up))，up = cross(right, forward)
-  const fl = Math.hypot(px, py, pz) || 1;
-  const fx = -px / fl, fy = -py / fl, fz = -pz / fl;
+  // 相机基：forward = -normalize(pos - target)，right = normalize(cross(forward, up))，up = cross(right, forward)
+  const fl = Math.hypot(px - tx, py - ty, pz - tz) || 1;
+  const fx = -(px - tx) / fl, fy = -(py - ty) / fl, fz = -(pz - tz) / fl;
 
   const rx0 = -fz, rz0 = fx;
   const rl = Math.hypot(rx0, rz0) || 1;
@@ -3707,6 +3880,9 @@ function frame(now) {
   gl.uniform1f(U.uGroundY, P.groundY);
   gl.uniform1f(U.uGlowR, glowR);
   gl.uniform1f(U.uEmber, spellEmber);
+  gl.uniform1f(U.uMulti, P.multi);
+  gl.uniform3fv(U.uC2, P.c2);
+  gl.uniform1f(U.uS2, P.s2);
   gl.uniform1f(U.uNrm, P.nrm);
   gl.uniform3fv(U.uPhase, P.phase);
   gl.uniform1f(U.uPhaseW, P.phaseW);
@@ -3994,6 +4170,10 @@ if (QS.get('tri') !== null && !isNaN(parseFloat(QS.get('tri')))) {
 // 这是这一期唯一的金标：世界层动的是整幅画，关不掉就没法证明"场没被改"。
 if (QS.get('world') !== null && !isNaN(parseFloat(QS.get('world')))) {
   P.world = parseFloat(QS.get('world')) > 0.5 ? 1 : 0;
+}
+// ?multi=0 —— 关掉多体：即使墨迹分成两簇也只渲染一团（金标 / 对照）。
+if (QS.get('multi') !== null && !isNaN(parseFloat(QS.get('multi')))) {
+  P.multiOn = parseFloat(QS.get('multi')) > 0.5 ? 1 : 0;
 }
 // ?gy= —— 只给诊断：改地面高度，用来确认"地面挡住体积"那三条先后关系。
 if (QS.get('gy') !== null && !isNaN(parseFloat(QS.get('gy')))) {

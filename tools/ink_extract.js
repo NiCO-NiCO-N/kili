@@ -8,7 +8,7 @@ const SRC = path.join(__dirname, '..', 'index.html');
 let s = fs.readFileSync(SRC, 'utf8');
 
 // 抠 ringPts .. sigilPts 这一段（七个函数是连续的一段）
-const a = s.indexOf('function ringPts(');
+const a = s.indexOf('function twinPts(');
 const b = s.indexOf('const INK_DEMOS');
 if (a < 0 || b < 0) throw new Error('定位失败');
 const block = s.slice(a, b);
@@ -16,7 +16,7 @@ const block = s.slice(a, b);
 // 桩：QS 只被 plumePts(?nl) 与 sigilPts(?jit) 读
 const QS = { get: k => (k === 'nl' ? '5' : k === 'jit' ? '0' : null) };
 
-const fn = new Function('QS', block + '\nreturn {ringPts,starPts,spiralPts,ellPts,discPts,plumePts,sigilPts,emberPts};');
+const fn = new Function('QS', block + '\nreturn {ringPts,starPts,spiralPts,ellPts,discPts,plumePts,sigilPts,emberPts,twinPts};');
 const F = fn(QS);
 
 const P = {
@@ -28,6 +28,7 @@ const P = {
   '法阵': F.sigilPts(),
   '羽流': F.plumePts(),
   '焰': F.emberPts(),
+  '双子': F.twinPts(),
 };
 
 const out = {};
