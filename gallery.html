@@ -1005,6 +1005,35 @@
        style="max-width:100%;margin:14px auto 6px;display:block">
 </div>
 
+<h2>书写前沿 · 生长不是吹气球，是写</h2>
+<div class="note">
+  <div class="row"><span class="k">一个 vec3 带来的东西</span>
+    <span>原来生长的球心固定在原点（<code>rho × growR</code>）⇒ 画面是<b>一个球被吹大</b>。
+    把球心搬到**笔尖**，场就变成「跟着笔一笔一笔写出来」。<br>
+    而且这是第一次用上墨迹的<b>顺序</b> —— 采样点本来就是按笔画顺序来的，
+    在此之前没有任何东西用它（<code>stroke_weights</code> 只按弧长加权，
+    回答的是「哪一笔更重」，不是「笔走到哪」）。</span></div>
+  <div class="row"><span class="k">怎么算笔尖</span>
+    <span>点火时把墨迹排成一条<b>按弧长</b>的折线（减质心，与场同一坐标），
+    每帧用 <code>penAt(grow)</code> 二分插值。<b>进度用 grow，不用秒</b> ——
+    Bond 不同的墨迹于是是「同样的写法、不同的速度」，而不是两种动画。</span></div>
+  <div class="row"><span class="k">前沿半径为什么是 2.5 次幂</span>
+    <span><code>grow = 1 − e<sup>−σ·age</sup></code>，σ≈3 时 <b>0.3 秒就到 0.6</b>：
+    线性前沿那时已经盖住整个场（实测 age=0.3 的环是<b>完整</b>的，等于白做）；
+    而生长结束时前沿又必须 ≥ 包围球 1.22，否则结束那一帧还会被削掉一个角。<br>
+    <code>front = 0.12 + 2.05·grow<sup>2.5</sup></code>（0.5→0.30 / 0.8→1.29 / 1.0→2.17），
+    <code>sum *= smoothstep(front, front−0.26, dp)</code>。宽度 0.26 是壳厚的五倍，
+    够糊才像「正在被写出来」而不是刀切。</span></div>
+  <div class="row"><span class="k">金标与一个撞名坑</span>
+    <span><code>?write=0</code> 逐像素 <b>0/348000、max=0</b>；
+    默认 age（≈峰值）时 front=2.7 ⇒ 恒为 <b>×1</b>，所以<b>静帧逐位不变</b>，
+    只有生长那一段变 —— 这也是为什么它必须用「同一墨迹、不同 age」来看。<br>
+    开关本来叫 <code>uPenW</code>，与极向带宽的 <code>uPenW</code> 撞名 ⇒
+    shader 报 <code>redefinition</code>，整屏黑 + 一行红字。改名 <code>uPenOn</code>。</span></div>
+  <img src="p12_write.png" alt="书写前沿：环在 age 0.35 / 0.55 / 1.00 的同一笔"
+       style="max-width:100%;margin:14px auto 6px;display:block">
+</div>
+
 <div class="note">
   <div class="row"><span class="k">测什么</span>
     <span>笔数 → 壳数 · 质心 → 原点 · rMean → 半径 · rStd → 壳间距/颗粒 · 协方差 → 各向异性 + 主轴 ·

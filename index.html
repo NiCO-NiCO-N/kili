@@ -607,6 +607,14 @@ uniform float uNrm;
    不是替换基材。uPhaseW=0 时整段不进，逐位等于 P10 的画面（金标）。 */
 uniform vec3  uPhase;
 uniform float uPhaseW;
+/* P12.1 书写前沿：生长球心从原点搬到**笔尖**。
+   uPen —— 笔尖的世界坐标（每帧由墨迹的弧长参数插值）。
+   uPenOn —— 0 关（金标：与没有前沿时逐位一致）。与极向的 uPenW 不同名
+             （那两个都是"笔宽"的量，撞名过一次：shader 直接报 redefinition 黑屏）。
+   语义：只有离笔尖 < front 的物质才存在，front 随 uGrow 推进 ⇒
+   场是"从笔尖一笔一笔写出来的"，不是"一个球被吹大"。 */
+uniform vec3  uPen;
+uniform float uPenOn;
 /* 时间轴（v8.4/v8.5 的 3D 版）
    uGrow —— 0→1，壳从中心长到满。不是"淡入"：半径真的在走，所以能看见"长出来"。
    uFade —— 1→0，存活度。衰减时整体变暗并向外膨胀（消散，不是关机）。 */
@@ -1088,6 +1096,19 @@ float fieldDensity(vec3 p, float grainAmt) {
   }
   sum *= env;
 
+  /* P12.1：书写前沿。只有离笔尖足够近的物质才存在。
+     前沿半径不能用线性：grow 是 1−e^(−σ·age)，涨得极快（σ≈3 时 0.3 秒就到 0.6），
+     线性前沿在 0.3 秒就盖住整个场，什么都看不见；而结束时它又必须 ≥ 包围球
+     （1.22），否则生长结束的那一帧还会被削掉一个角。2.5 次幂同时满足两头：
+     grow=0.5 → 0.30、0.8 → 1.29、1.0 → 2.17。
+     宽度 0.26 是壳厚的五倍：够糊，才像"正在被写出来"而不是刀切。
+     front ≥ 1.22 时 smoothstep 恒为 1，乘上去是**精确的 ×1**（不是"几乎不变"）。 */
+  if (uPenOn > 0.5) {
+    float dp = length(p - uPen);
+    float front = 0.12 + 2.05 * pow(uGrow, 2.5);
+    sum *= smoothstep(front, front - 0.26, dp);
+  }
+
   return max(sum, 0.0);
 }
 
@@ -1337,6 +1358,7 @@ const U = locs(progScene, [
   'uAniso','uAxis',
   'uLight','uSteps','uGrow','uFade','uNrm',
   'uPhase','uPhaseW',
+  'uPen','uPenOn',
   'uTE','uTEW','uTED','uTAge',
   'uFl','uFlS','uFlW',
   'uSp','uSpW',
@@ -1497,6 +1519,10 @@ const P = {
   // P11.2：相态权重（晶/等离/流）。默认关到 0 权（ignite 后由测量写入）。
   phase: new Float32Array(3),
   phaseW: 1.0,
+  // P12.1：书写前沿。pen 是笔尖（世界坐标，每帧由弧长插值写入），
+  // penOn=0 时 shader 里整段不进 —— 与没有前沿时逐位一致（金标）。
+  pen: new Float32Array(3),
+  penOn: 1.0,
   density: 1.4,
   exposure: 1.8,
   bloom: 1.50,
@@ -2906,6 +2932,8 @@ function ignite() {
   spell.sigma = M.sigma;
   spell.life  = M.life;
   spell.t0    = t;
+  // 笔尖路径跟着这次点火一起重建：墨迹换了，弧长参数就换了。
+  buildPenPath(M);
 
   ink.fired = true;
   ink.lastMeasure = M;
@@ -3263,8 +3291,48 @@ const STILL_AGE = QS.get('age') !== null ? Math.max(0, parseFloat(QS.get('age'))
    与其猜一个固定值，不如让它自己掉档：连续两个 1.2s 窗口低于 26fps 就乘 0.82，
    下限 0.42。不升回去，因为升档会立刻又掉下来 —— 那叫抖，不叫自适应。
    桌面不动：截图与金标都跑在固定分辨率上。 */
-let perfWin = 0, perfFrames = 0, perfBad = 0;
-function adaptPerf(dt) {
+/* ---- P12.1 笔尖路径：把墨迹排成一条**按弧长**的折线 ----
+   墨迹的顺序一直都在（采样点本来就是按笔画顺序来的），但在此之前没有任何
+   东西用它：stroke_weights 只按弧长加权，回答的是「哪一笔更重」，不是「笔走到哪」。
+   减质心的原因和场一样 —— 场以测量原点为中心，笔尖必须用同一套坐标。 */
+const penPath = { x: [], y: [], cum: [], total: 0 };
+
+function buildPenPath(M) {
+  const X = penPath.x, Y = penPath.y, C = penPath.cum;
+  X.length = 0; Y.length = 0; C.length = 0;
+  C.push(0);
+  for (const s of ink.strokes) {
+    for (const q of s.pts) {
+      const px = q.x - (M ? M.cx : 0), py = q.y - (M ? M.cy : 0);
+      if (X.length) {
+        const d = Math.hypot(px - X[X.length - 1], py - Y[Y.length - 1]);
+        if (d < 2e-4) continue;        // 重采样点几乎重合，别让它占一段长度
+        C.push(C[C.length - 1] + d);
+      }
+      X.push(px); Y.push(py);
+    }
+  }
+  penPath.total = C[C.length - 1] || 0;
+}
+
+/* 按弧长比例取点。点数上千，二分而不是线性扫。 */
+function penAt(w) {
+  const n = penPath.x.length;
+  if (n === 0) return [0, 0];
+  if (n === 1 || penPath.total < 1e-6) return [penPath.x[0], penPath.y[0]];
+  const target = clamp(w, 0, 1) * penPath.total;
+  let lo = 0, hi = n - 1;
+  while (lo < hi - 1) {
+    const mid = (lo + hi) >> 1;
+    if (penPath.cum[mid] <= target) lo = mid; else hi = mid;
+  }
+  const d = penPath.cum[hi] - penPath.cum[lo];
+  const f = d > 1e-9 ? (target - penPath.cum[lo]) / d : 0;
+  return [penPath.x[lo] + (penPath.x[hi] - penPath.x[lo]) * f,
+          penPath.y[lo] + (penPath.y[hi] - penPath.y[lo]) * f];
+}
+
+let perfWin = 0, perfFrames = 0, perfBad = 0;function adaptPerf(dt) {
   if (STILL || !MOBILE || dt <= 0) return;
   perfWin += dt; perfFrames++;
   if (perfWin < 1.2) return;
@@ -3303,6 +3371,20 @@ function tickSpell(dt) {
   // 时间基的自变量是 s = age / T_end，T_end = 一次事件的总时长。
   // 用「寿命」而不是绝对秒数：同一个包络在任何 Bond 下都是同一条曲线。
   P.teD = teDOverride !== null ? teDOverride : (spell.life + spell.fadeT);
+
+  /* P12.1 书写前沿：笔尖沿墨迹按弧长走。
+     进度用 spellGrow（已经生长到多少），不用秒 —— 这样 Bond 不同的墨迹是
+     「同样的写法、不同的速度」，而不是两种动画。
+     墨迹平面在 3D 里怎么放，必须和场用同一个映射：平面图形压在水平面
+     （ink.y → +z），竖直柱立在 y 上（ink.y → y，且被 squash 压过）。
+     写错这一处，笔尖会跑到场的旁边去 —— 场的 gate 会变成"只亮半个场"。 */
+  if (P.penOn > 0.5) {
+    const q = penAt(spellGrow);
+    const vert = P.spW > 0.5 || P.cyl > 0.5;
+    P.pen[0] = q[0];
+    P.pen[1] = vert ? q[1] * P.squash : 0.0;
+    P.pen[2] = vert ? 0.0 : q[1];
+  }
 }
 
 function frame(now) {
@@ -3404,6 +3486,8 @@ function frame(now) {
   gl.uniform1f(U.uNrm, P.nrm);
   gl.uniform3fv(U.uPhase, P.phase);
   gl.uniform1f(U.uPhaseW, P.phaseW);
+  gl.uniform3fv(U.uPen, P.pen);
+  gl.uniform1f(U.uPenOn, P.penOn);
   gl.uniform1fv(U.uTE, P.te);
   gl.uniform1f(U.uTEW, P.teW);
   gl.uniform1f(U.uTED, P.teD);
@@ -3673,6 +3757,10 @@ if (QS.get('nrm') !== null && !isNaN(parseFloat(QS.get('nrm')))) {
 // 它也不是旋钮：相态只能从测量的组合来，手选就是"面板上又一个绕过后门的入口"。
 if (QS.get('phase') !== null && !isNaN(parseFloat(QS.get('phase')))) {
   P.phaseW = parseFloat(QS.get('phase')) > 0.5 ? 1 : 0;
+}
+// ?write=0 —— 关掉书写前沿（P12.1 的金标对照）。
+if (QS.get('write') !== null && !isNaN(parseFloat(QS.get('write')))) {
+  P.penOn = parseFloat(QS.get('write')) > 0.5 ? 1 : 0;
 }
 // ?cyl=1 —— 柱模式：关掉角向谱，只留径向剖面（真柱 vs 一片墙的诊断）。
 if (QS.get('cyl') !== null && !isNaN(parseFloat(QS.get('cyl')))) {
