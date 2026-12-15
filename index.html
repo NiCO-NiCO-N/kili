@@ -626,6 +626,22 @@ uniform float uSeedW;
    场是"从笔尖一笔一笔写出来的"，不是"一个球被吹大"。 */
 uniform vec3  uPen;
 uniform float uPenOn;
+
+/* ---- P21：世界坐标里的一株植物（世界设定 WORLD.md 的第一个视觉证物）----
+   它不是场的一部分：位置 uPlantPos 是世界锚点（不随镜头动，G6），时间来自
+   世界自己的钟（Grow/Bloom/Wilt），形态来自谱读数（Petals = 角向谱去底噪后
+   的主导阶；H = Size×Grown×膨压；色相 = 相态锚）。**不读 fieldDensity**：
+   源断之后它还在（G1）。uPlantW=0 时 shader 里整段不进，逐位回到 P20（金标）。 */
+uniform float uPlantW;      // 0 = 没有植物（花关 / 世界关 / 还在土里 / 关闭）
+uniform vec3  uPlantPos;    // 基座的世界坐标（地面上的锚点）
+uniform float uPlantH;      // 可见高度（世界单位）
+uniform float uPlantGrow;   // 生长度 0..1（世界规则 Growth）
+uniform float uPlantPetals; // 瓣数（0 = 无折，只长草）
+uniform float uPlantBloom;  // 张开度：0 = 闭合花苞，1 = 开
+uniform float uPlantWilt;   // 谢的垂度 0..1
+uniform vec3  uPlantCol;    // 花瓣色相（相态锚，亮度归一）
+uniform float uPlantSeed;   // 这一株的种子（转过角 / 弯的方向；FNV-1a）
+uniform float uPlantLight;  // 场现在照在它身上的光（0 = 源已断）
 /* 时间轴（v8.4/v8.5 的 3D 版）
    uGrow —— 0→1，壳从中心长到满。不是"淡入"：半径真的在走，所以能看见"长出来"。
    uFade —— 1→0，存活度。衰减时整体变暗并向外膨胀（消散，不是关机）。 */
@@ -1303,6 +1319,134 @@ float dustAir(vec2 uv) {
        + 0.60 * dustSpecks(uv, 104.0, 0.0230, 11.3, 0.90);
 }
 
+/* ================= P21：世界里的植物（世界坐标 SDF）=================
+   它不是场：是一个有体积、有厚度、会被地面挡住的物体。形态从下面五个读数来：
+     H      可见高度 = Size × Grown × 膨压（世界规则 R1/R3）
+     G      生长度 0..1
+     petals 瓣数（角向谱去底噪后的主导阶；0 = 没有折 ⇒ 只长草）
+     bloom  张开度（花苞 → 开）；wilt 谢的垂度；seed 转过角/弯的方向
+   **这里没有一个"预设形状"**：瓣是围着花芯按 petals 数转出来的椭球，
+   瓣数变了就是另一个形状。 */
+
+float sdEllipsoid(vec3 p, vec3 r) {
+  float k0 = length(p / r);
+  float k1 = length(p / (r * r));
+  return k0 * (k0 - 1.0) / max(k1, 1e-4);
+}
+
+float sdCapsule(vec3 p, vec3 a, vec3 b, float r) {
+  vec3 pa = p - a, ba = b - a;
+  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-8), 0.0, 1.0);
+  return length(pa - ba * h) - r;
+}
+
+/* q 是相对基座的坐标（基座在原点、+y 向上）。mat：0=茎叶 1=瓣 2=芯。 */
+float plantSDF(vec3 q, float H, float G, float petals, float bloom, float wilt,
+               float seed, out float mat) {
+  float sa = seed * 6.2831853;
+  vec2  sd = vec2(cos(sa), sin(sa));
+  /* 顶端：自然微弯（种子给方向）；谢了向一侧倒 —— 倒下去之后剩下的高度变矮，
+     和"枯株"的读法一致。 */
+  vec3  top = vec3(sd.x * (0.05 + 0.42 * wilt) * H,
+                   H * (1.0 - 0.50 * wilt),
+                   sd.y * (0.05 + 0.42 * wilt) * H);
+  float rs  = 0.020 * H + 0.003;
+  vec3  mid = top * 0.52 + vec3(sd.x, 0.0, sd.y) * (0.030 * H);
+  float d   = sdCapsule(q, vec3(0.0), mid, rs);
+  d = min(d, sdCapsule(q, mid, top, rs * 0.82));
+  mat = 0.0;
+
+  /* 两片叶：长在茎的 0.34 / 0.52 高处，左右交替；谢了垂下去。 */
+  if (G > 0.22) {
+    for (int i = 0; i < 2; i++) {
+      float th = sa + 1.25 + float(i) * 3.14159265;
+      vec2  ld = vec2(cos(th), sin(th));
+      float sl = (i == 0) ? 0.34 : 0.52;
+      float L  = 0.30 * H * (0.30 + 0.70 * G) * (1.0 - 0.30 * wilt);
+      float tilt = 0.42 - 0.62 * wilt;
+      float ct = cos(tilt), st = sin(tilt);
+      vec3  el = vec3(ld.x * ct, st, ld.y * ct);        // 叶的长轴（向外 + 向上）
+      vec3  c  = top * sl + el * (L * 0.50);
+      vec3  dv = q - c;
+      float u  = dot(dv, el);
+      float v  = dv.y * ct - dot(dv.xz, ld) * st;
+      float w  = dot(dv.xz, vec2(-ld.y, ld.x));
+      float dd = sdEllipsoid(vec3(u, v, w),
+                             vec3(L * 0.5, 0.018 * H, 0.10 * H * (0.35 + 0.65 * G)));
+      if (dd < d) { d = dd; mat = 0.0; }
+    }
+  }
+
+  vec3  hc = top + vec3(0.0, 0.015 * H, 0.0);
+  float P  = floor(petals + 0.5);
+  if (P > 2.5) {
+    /* 开花度 o：花苞（o=0）花瓣合拢、缩短、长轴近竖直；开了（o=1）摊到 ~30°。
+       谢了再合回去并下垂（phi 减掉 wilt 那一项）。 */
+    float o  = bloom * (1.0 - 0.55 * wilt);
+    float rL = 0.26 * H * mix(0.50, 1.0, o);
+    float rW = 0.090 * H * mix(0.55, 1.0, o);
+    float rT = 0.028 * H;
+    float phi = mix(1.32, 0.52, o) - 1.00 * wilt;
+    float cp = cos(phi), sp = sin(phi);
+    /* 头部包围：离花头远于 1.9·rL 的点不可能是任何一片瓣的近点（瓣心离花头
+       0.8·rL、瓣长轴半径 rL），直接用「dh − 1.8·rL」当保守下界 —— 沿茎走的
+       那些步就不用做 N 次椭球（8 瓣法阵在 SwiftShader 上省一大截）。 */
+    float dh = length(q - hc);
+    if (dh < 1.9 * rL + 0.06 * H) {
+      for (int i = 0; i < 8; i++) {
+        if (float(i) > P - 0.5) break;
+        float th = sa + float(i) * 6.2831853 / P;
+        vec3  e  = vec3(cos(th), 0.0, sin(th));
+        vec3  s  = vec3(-sin(th), 0.0, cos(th));
+        vec3  dv = q - hc;
+        float px = dot(dv, e);
+        float py = dv.y;
+        float pz = dot(dv, s);
+        float u = cp * px + sp * py;
+        float v = -sp * px + cp * py;
+        float dd = sdEllipsoid(vec3(u - rL * 0.80, v, pz), vec3(rL, rT, rW));
+        if (dd < d) { d = dd; mat = 1.0; }
+      }
+    } else {
+      d = min(d, dh - 1.8 * rL);
+    }
+    float dc = length((q - (hc + vec3(0.0, 0.02 * H, 0.0))) * vec3(1.0, 0.80, 1.0))
+             - 0.060 * H * (0.45 + 0.55 * G);
+    if (dc < d) { d = dc; mat = 2.0; }
+  } else {
+    /* 无瓣：没有折，就只有一枚闭合的苞/穗 —— 只长草不开花。 */
+    float dd = sdEllipsoid(q - (top + vec3(0.0, 0.035 * H, 0.0)),
+                           vec3(0.042 * H, 0.090 * H, 0.042 * H));
+    if (dd < d) { d = dd; mat = 2.0; }
+  }
+  return d;
+}
+
+/* 植物怎么受光：场的光（uPlantLight）是**读场**，不是它自己发光。
+   uPlantLight=0（源已断）时还有底（0.20 + nl + rim）⇒ 它还在（G1）。
+   色相：花瓣吃相态锚 uPlantCol；茎叶是这个世界自己的绿（WORLD 常量）；
+   谢了（wilt）褪成枯黄。 */
+vec3 plantShade(float mat, vec3 n, vec3 rd, float wilt) {
+  vec3  L   = normalize(uLight);
+  float nl  = max(dot(n, L), 0.0);
+  float rim = pow(1.0 - abs(dot(n, rd)), 2.0);
+  float lit = uPlantLight;
+  vec3  tint = uPlantCol;
+  vec3  c;
+  if (mat > 1.5) {
+    c = mix(tint, vec3(1.10, 0.82, 0.40), 0.55) * (0.42 + 0.50 * lit)
+      + vec3(0.30, 0.20, 0.07) * rim;
+  } else if (mat > 0.5) {
+    c = tint * (0.20 + 0.26 * nl + 0.42 * rim + 0.60 * lit * (0.45 + 0.55 * nl));
+  } else {
+    vec3 lc = mix(vec3(0.12, 0.36, 0.19), tint * 0.45, 0.15);
+    c = lc * (0.22 + 0.62 * nl + 0.18 * rim + 0.55 * lit);
+  }
+  vec3 dry = vec3(0.34, 0.24, 0.13) * (0.30 + 0.55 * nl);
+  c = mix(c, dry, wilt * 0.80);
+  return c;
+}
+
 /* ---- 光线与包围球 ---- */
 bool hitSphere(vec3 ro, vec3 rd, float rad, out float t0, out float t1) {
   float b = dot(ro, rd);
@@ -1340,6 +1484,34 @@ void main() {
     if (tp > 0.0) tPl = tp;
   }
 
+  /* P21：植物先求交（球面追踪，只有命中包围球的那几像素才走）。
+     它是实心物体 ⇒ 和地面同级：体积的积分终点要取「地面 / 植物 / 包围球出口」
+     三者的最近者，否则花背后的体积会又叠一次。uPlantW=0 时 tFl 恒 −1，
+     下面每一处都逐位不变（金标）。 */
+  float tFl = -1.0;
+  float flMat = 0.0;
+  if (uPlantW > 0.5 && uPlantGrow > 0.02) {
+    float hh  = uPlantH;
+    vec3  cup = vec3(0.0, 0.55 * hh, 0.0);
+    float rad = 1.05 * hh + 0.10;
+    float b0, b1;
+    if (hitSphere(ro - (uPlantPos + cup), rd, rad, b0, b1)) {
+      float tt = max(b0, 0.0);
+      float tl = (tPl > 0.0) ? min(b1, tPl) : b1;
+      if (tt < tl) {
+        for (int i = 0; i < 34; i++) {
+          vec3  pp = ro + rd * tt;
+          float mm;
+          float dd = plantSDF(pp - uPlantPos, uPlantH, uPlantGrow, uPlantPetals,
+                              uPlantBloom, uPlantWilt, uPlantSeed, mm);
+          if (dd < 0.0016) { tFl = tt; flMat = mm; break; }
+          tt += max(dd, 0.0015);
+          if (tt > tl) break;
+        }
+      }
+    }
+  }
+
   /* P14：两核时包围球必须变大（第二核按定义在圆的另一边，可能跑出 1.22）。
      uMulti=0 时 bnd 就是 BOUND 本身（不是"约等于"）。 */
   float bnd = (uMulti > 0.5) ? (BOUND * uS2 + length(uC2)) : BOUND;
@@ -1349,6 +1521,7 @@ void main() {
        循环白跑但不产生任何颜色。比分一个 if 更省事，也保证 uWorld=0 时
        tEnd 逐位等于 t1。 */
     float tEnd = (tPl > 0.0 && tPl < t1) ? tPl : t1;
+    if (tFl > 0.0 && tFl < tEnd) tEnd = tFl;
     float dt = max(tEnd - t0, 0.0) / float(uSteps);
     float jitter = hash13(vec3(gl_FragCoord.xy, uTime * 7.0));
 
@@ -1521,6 +1694,24 @@ void main() {
      uExpG=1 时地面乘 uExposure；?expw=0 时 uExpG=0，回到 P13 的老行为（金标逐像素）。 */
   float eG = mix(1.0, uExposure, uExpG);
   bg = mix(bg, gndC * eG, gndW);
+  /* P21：植物落在「地面之后、尘埃之前」—— 和地面同一层（吃同一份曝光 eG，
+     被体积挡在后面：乘 trans）。法线用四面体差分（4 次 SDF），比中心差分省 2 次。
+     没命中（tFl<0）整段不进，逐位 = P20。 */
+  if (tFl > 0.0) {
+    vec3  q  = ro + rd * tFl - uPlantPos;
+    float fe = 0.0014, dm;
+    vec2  kk = vec2(1.0, -1.0);
+    vec3  gn = kk.xyy * plantSDF(q + kk.xyy * fe, uPlantH, uPlantGrow, uPlantPetals,
+                                  uPlantBloom, uPlantWilt, uPlantSeed, dm)
+             + kk.yyx * plantSDF(q + kk.yyx * fe, uPlantH, uPlantGrow, uPlantPetals,
+                                  uPlantBloom, uPlantWilt, uPlantSeed, dm)
+             + kk.yxy * plantSDF(q + kk.yxy * fe, uPlantH, uPlantGrow, uPlantPetals,
+                                  uPlantBloom, uPlantWilt, uPlantSeed, dm)
+             + kk.xxx * plantSDF(q + kk.xxx * fe, uPlantH, uPlantGrow, uPlantPetals,
+                                  uPlantBloom, uPlantWilt, uPlantSeed, dm);
+    gn = normalize(gn + vec3(1e-5));
+    bg = plantShade(flMat, gn, rd, uPlantWilt) * eG;
+  }
   if (uWorld > 0.5) bg += vec3(0.62, 0.70, 0.92) * dustVisible * 0.030;
   col = col * uExposure + bg * trans;
 
@@ -1658,6 +1849,8 @@ const U = locs(progScene, [
   'uMulti','uC2','uS2',
   'uPhase','uPhaseW','uTexW','uSeed','uSeedW',
   'uPen','uPenOn',
+  'uPlantW','uPlantPos','uPlantH','uPlantGrow','uPlantPetals','uPlantBloom','uPlantWilt',
+  'uPlantCol','uPlantSeed','uPlantLight',
   'uTE','uTEW','uTED','uTAge',
   'uFl','uFlS','uFlW',
   'uSp','uSpW',
@@ -1715,6 +1908,9 @@ function probeMean(e) {
   gl.uniform1f(U.uDecay, 0.0);
   gl.uniform1f(U.uEmber, 0.0);
   gl.uniform1f(U.uPenOn, 0.0);
+  /* P21：探针量的永远是「场 + 世界层」，不含植物 —— 曝光在事件发生那一刻定的，
+     植物是之后才长的（实时模式下点火时它还在土里；单帧 ?wage 快进后也一样口径）。 */
+  gl.uniform1f(U.uPlantW, 0.0);
   gl.uniform1f(U.uExposure, e);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   // 亮部提取 + 横模糊（与 pass 2 同参）
@@ -1904,6 +2100,20 @@ const P = {
   // P20：这一次的 hash 种子（噪声相位）。seedW=0 逐位回到 P19（金标）。
   seed: 0.0,
   seedW: 1.0,
+  /* P21：世界里的植物（WORLD.md W5 / G6 / G10）。flowerW=0（?flower=0）或 world=0 时
+     uPlantW=0 ⇒ shader 里整段不进，逐位回到 P20（金标）。下面 plant* 是每帧的
+     生效值，由 world 状态写入（见 frame()），不是可调参数。 */
+  flowerW: 1.0,
+  plant: 0.0,
+  plantPos: new Float32Array(3),
+  plantH: 0.0,
+  plantGrow: 0.0,
+  plantPetals: 0.0,
+  plantBloom: 0.0,
+  plantWilt: 0.0,
+  plantCol: new Float32Array([0.85, 0.90, 1.00]),
+  plantSeed: 0.0,
+  plantLight: 0.0,
   // P12.1：书写前沿。pen 是笔尖（世界坐标，每帧由弧长插值写入），
   // penOn=0 时 shader 里整段不进 —— 与没有前沿时逐位一致（金标）。
   pen: new Float32Array(3),
@@ -3462,6 +3672,10 @@ function ignite() {
   // 墨迹换了 ⇒ 通量变了 ⇒ 重算曝光
   expoDirty = true;
 
+  /* P21：跨过法阵边界交给世界的只有谱 + 种子 + 锚点 —— 世界接收一次（WORLD.md §4）。
+     之后花怎么长是世界的钟（tickWorld），和 spell 的生命周期无关。 */
+  worldReceive(M);
+
   // 时间轴也从这一笔墨迹长出来。σ 与 Life 都只依赖 Bond，
   // 所以"同一笔墨迹只能有一种节奏"，和"只能有一种温度"是同一条纪律。
   spell.bond  = M.bond;
@@ -3836,11 +4050,184 @@ let spellDecay = 0, spellEmber = 0, spellFadeDur = 0.75;
 let teDOverride = null;
 // ?sd= —— 只给诊断：强制噪声种子（验证「异 hash → 有差异」用）。
 let seedOverride = null;
+// ?ty= —— 只给诊断：视点高度偏移（看花时把镜头降到花的高度）。默认 0。
+let camTy = 0;
 
 // 单帧模式固定年龄，方便截"生长中"的图：?age=0.3
 // 不给 age 就停在**各自的峰值**（life×0.92）—— 六预设的 life 不同，
 // 没有一个共同的绝对时刻能同时让它们都在峰值，所以只能按比例停。
 const STILL_AGE = QS.get('age') !== null ? Math.max(0, parseFloat(QS.get('age'))) : null;
+
+/* ================= P21：世界（v0：一块地、一株植物）=================
+   规则与 Mana.Core 的 WorldLife.cs 同形（WORLD.md §3）：种子 2 s → 有界生长
+   WorldRules.Growth(t, σ, Cap) → 90% 开花 → 花开 BloomSeconds → 谢（枯株不删）。
+   **它们不读墨迹，也不带施法者参数**：tickWorld(dt) 里只有 dt（G9）。
+   墨迹只在 ignite() 那一次提交谱（世界接收，WORLD.md §4）；之后怎么长是
+   世界自己的钟。下面每个常量都是 WORLD 常量（标 WORLD:），不是测量值。 */
+
+const WRULES = {
+  SeedSeconds: 2.0,    // WORLD: 种子 → 芽
+  BloomAt: 0.90,       // WORLD: 生长度到这里开花
+  BloomSeconds: 15.0,  // WORLD: 花期
+  WiltSeconds: 4.0,    // WORLD: 谢的垂度走完的时间（视觉）
+  EvapRate: 0.004,     // WORLD: 湿度每秒蒸发（× Light）
+  MoistureGood: 0.15,  // WORLD: 低于它开始渴
+  DrinkRate: 0.008,    // WORLD: 满健康时每秒喝掉的湿度
+  ThirstRate: 0.20,    // WORLD: 湿度 0 时每秒掉的健康（≈5 s 渴死）
+  RecoverRate: 0.06,   // WORLD: 水足时每秒回的健康
+  SoilMin: 0.25,       // WORLD: 肥沃度低于它种不住
+  PetalFloor: 0.04,    // WORLD: 角向谱去底噪后 ≥ 它才算一折（m ≥ 3）
+  SizeMin: 0.30, SizeMax: 0.50   // WORLD: 成体高度（世界单位，Bond=0..1 线性）
+};
+
+/* 有界生长（§3.3 的包络，归一到 0→1）：单调、有上界、会停。
+   和 Mana.Core 的 WorldRules.Growth 同一条式子。这里 σ 是**测量给的速率**
+   （measureInk 的 sigma，单位 1/s，1.2..5.2）；WorldLife 里那一路是
+   Traits.Sigma×GrowRate（Sigma 是 0..1 的驱动量，量纲不同）。 */
+function wGrowth(t, sigma, cap) {
+  if (!(cap > 1.0 + 1e-12) || !(t > 0.0)) return 0.0;
+  if (!(sigma > 1e-9)) sigma = 1e-9;
+  const e = Math.exp(-sigma * t);
+  const g = (1.0 - e) / (1.0 + (cap - 1.0) * e);
+  return g < 0 ? 0 : (g > 1 ? 1 : g);
+}
+
+/* 谱 → 花（WORLD.md §4.3；与 WorldLife.FlowerTraits.From 同一件事）。
+   瓣数 = 角向谱 m=3..8 里**去底噪后**最大的那一阶：底噪取前 8 阶的中位数
+   （同 measureInk 的 floorA），阈值是 WRULES.PetalFloor。没有折（低于阈值）
+   就 Petals=0 —— 只长草不开花（环、盘、焰、涡、双子都是这样）。
+   还有：Cap = 1+3·Bond、Size = 0.30..0.50（Bond 线性）、色相 = P18 的相态锚。 */
+function flowerTraits(M) {
+  const AH = M.AH;
+  const arr = [];
+  for (let m = 1; m <= 8; m++) arr.push(AH[m]);
+  arr.sort((a, b) => a - b);
+  const floor = 0.5 * (arr[3] + arr[4]);
+  let bestA = 0, bestM = 0;
+  for (let m = 3; m <= 8; m++) {
+    const a = Math.max(0, AH[m] - floor);
+    if (a > bestA) { bestA = a; bestM = m; }
+  }
+  const bond = clamp(M.bond, 0, 1);
+  const petals = bestA >= WRULES.PetalFloor ? bestM : 0;
+  const aC = [0.42, 0.86, 1.30], aP = [1.10, 0.36, 1.25], aF = [1.30, 0.74, 0.36];
+  const col = [0, 0, 0];
+  if (P.texW > 0.5) {
+    for (let i = 0; i < 3; i++) {
+      col[i] = aC[i] * M.phase[0] + aP[i] * M.phase[1] + aF[i] * M.phase[2];
+    }
+  } else {
+    col[0] = 0.85; col[1] = 0.90; col[2] = 1.00;
+  }
+  const lum = 0.2126 * col[0] + 0.7152 * col[1] + 0.0722 * col[2];
+  const k = lum > 1e-3 ? 0.85 / lum : 1.0;    // 亮度归一到 0.85：色相锚比亮度
+  for (let i = 0; i < 3; i++) col[i] *= k;
+  return {
+    petals, bestA, cap: 1.0 + 3.0 * bond, sigma: M.sigma, bond,
+    size: WRULES.SizeMin + (WRULES.SizeMax - WRULES.SizeMin) * bond,
+    heat: M.heat, seed: M.seed, col
+  };
+}
+
+const world = {
+  clock: 0,
+  /* 地块（v0 一块地）：x/z 是世界锚点（原点 = 法术的锚点）；湿度与光走 WORLD。 */
+  plot: { x: 0, z: 0, moisture: 0.60, light: 0.60, fertility: 1.0 },
+  plant: null
+};
+
+/* 世界接收（WORLD.md §4）：只收 {谱, 种子, 锚点}。v0 demo：同一块地换墨迹 =
+   换一株（世界里 v0 是「已占用 → 拒收」；这里为了能切预设演示，新谱替换旧株）。 */
+function worldReceive(M) {
+  const tr = flowerTraits(M);
+  if (!(tr.cap > 1.0)) return;
+  world.plant = {
+    traits: tr, age: 0.0, grown: 0.0, stage: 0,
+    health: 1.0, turgor: 1.0, bloomed: false, bloomAge: 0.0,
+    wilt: 0.0, wiltReason: '', canBloom: tr.petals >= 3
+  };
+  /* 单帧模式：世界的钟直接拨到 ?wage=（默认 6.0 s —— 种子 2 s + 开花 2–4 s 之后）。
+     实时的钟由 tickWorld(dt) 每帧推进（frame()）。 */
+  if (STILL) {
+    if (QS.get('dry') === '1') world.plot.moisture = 0;   // 诊断：干地（G3）
+    const wg = QS.get('wage') !== null ? Math.max(0, parseFloat(QS.get('wage'))) : 6.0;
+    worldAdvanceTo(wg);
+  }
+}
+
+/* R1–R5 的逐帧版本（与 SpellWorld.StepPlant 同序：蒸发 → 喝/健康/膨压 → 渴死 →
+   种子潜伏 → 生长 → 开花 → 花期 → 谢）。 */
+function stepPlant(dt) {
+  const p = world.plant;
+  const pl = world.plot;
+  pl.moisture = Math.max(0.0, pl.moisture - WRULES.EvapRate * dt * pl.light);
+  if (!p) return;
+  p.age += dt;
+  if (p.stage === 3) { p.wilt = Math.min(1.0, p.wilt + dt / WRULES.WiltSeconds); return; }
+
+  let m = pl.moisture;
+  if (m > 0.0) {
+    const drink = Math.min(m, WRULES.DrinkRate * dt * p.health);
+    pl.moisture = m - drink;
+    m = pl.moisture;
+  }
+  if (m >= WRULES.MoistureGood) p.health = Math.min(1.0, p.health + WRULES.RecoverRate * dt);
+  else p.health = Math.max(0.0, p.health - WRULES.ThirstRate * dt * (1.0 - m / WRULES.MoistureGood));
+  p.turgor = m >= WRULES.MoistureGood ? 1.0 : (m <= 0.0 ? 0.0 : m / WRULES.MoistureGood);
+  if (p.health <= 0.0) { wiltPlant('thirst'); return; }
+
+  if (p.age < WRULES.SeedSeconds) return;
+  if (p.stage === 0) p.stage = 1;
+  p.grown = wGrowth(p.age - WRULES.SeedSeconds, p.traits.sigma, p.traits.cap);
+  if (p.stage === 1 && p.canBloom && p.grown >= WRULES.BloomAt) {
+    p.stage = 2; p.bloomed = true; p.bloomAge = 0.0;
+  }
+  if (p.stage === 2) {
+    p.bloomAge += dt;
+    if (p.bloomAge >= WRULES.BloomSeconds) wiltPlant('season');
+  }
+}
+
+function wiltPlant(reason) {
+  const p = world.plant;
+  if (!p || p.stage === 3) return;
+  p.stage = 3; p.health = 0.0; p.wiltReason = reason;
+}
+
+/* 世界自己的钟：只有一个 dt 参数，不读 spell、不读墨迹（G9）。 */
+function tickWorld(dt) {
+  if (!(dt > 0.0)) return;
+  world.clock += dt;
+  stepPlant(dt);
+}
+
+/* 单帧模式把世界快进到指定年龄（固定 1/30 s 步长，与实时同一个 stepPlant）。 */
+function worldAdvanceTo(age) {
+  if (!world.plant) return;
+  let n = 0;
+  while (world.plant.age < age && n < 6000) { tickWorld(1 / 30); n++; }
+}
+
+/* 每帧把世界状态写成 shader 的生效值（frame() 里调）。 */
+function writePlantUniforms() {
+  const p = world.plant;
+  if (p) {
+    const H = p.traits.size * p.grown * (0.55 + 0.45 * p.turgor) * (1.0 - 0.18 * p.wilt);
+    P.plantH = H;
+    P.plantGrow = p.grown;
+    P.plantPetals = p.traits.petals;
+    P.plantBloom = p.bloomed ? (p.stage === 2 ? Math.min(1.0, p.bloomAge / 0.45) : 1.0) : 0.0;
+    P.plantWilt = p.wilt;
+    P.plantPos[0] = world.plot.x; P.plantPos[1] = P.groundY; P.plantPos[2] = world.plot.z;
+    P.plantCol.set(p.traits.col);
+    P.plantSeed = p.traits.seed;
+    const on = P.flowerW > 0.5 && P.world > 0.5;
+    P.plant = (on && p.stage >= 1) ? 1.0 : 0.0;
+    P.plantLight = on ? clamp(spellFade * 0.85 + spellEmber * 0.70, 0.0, 1.4) : 0.0;
+  } else {
+    P.plant = 0.0;
+  }
+}
 
 /* 自适应分辨率 —— 只在移动端生效，而且只降不升。
    手机 GPU 的差别比桌面大得多（同样是"支持 WebGL2"，有的是 8 核有的是 2 核），
@@ -3978,6 +4365,8 @@ function frame(now) {
   t += dt;
 
   tickSpell(dt);
+  tickWorld(dt);        // P21：世界自己的钟（不带施法者参数）—— 与 spell 并行
+  writePlantUniforms();
   adaptPerf(dt);
 
   resize();
@@ -4009,7 +4398,8 @@ function frame(now) {
   /* P14：两核时**看两核的中点**，否则第二团会被推出画面。
      multi=0 时 tx/ty/tz 恰为 0，下面的算术与改动前逐位相同。 */
   const tx = P.multi > 0.5 ? P.c2[0] * 0.5 : 0;
-  const ty = P.multi > 0.5 ? P.c2[1] * 0.5 : 0;
+  /* ?ty= 只给诊断：视点的高度偏移（看花时把镜头降到花的高度；默认 0 时逐位不变）。 */
+  const ty = (P.multi > 0.5 ? P.c2[1] * 0.5 : 0) + camTy;
   const tz = P.multi > 0.5 ? P.c2[2] * 0.5 : 0;
   const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
   let px = tx + cam.dist * cp * Math.sin(cam.yaw);
@@ -4119,6 +4509,17 @@ function frame(now) {
   gl.uniform1f(U.uSeedW, P.seedW);
   gl.uniform3fv(U.uPen, P.pen);
   gl.uniform1f(U.uPenOn, P.penOn);
+  /* P21：植物（世界坐标里的那株；P.plant=0 时 shader 里整段不进，逐位 = P20） */
+  gl.uniform1f(U.uPlantW, P.plant);
+  gl.uniform3fv(U.uPlantPos, P.plantPos);
+  gl.uniform1f(U.uPlantH, P.plantH);
+  gl.uniform1f(U.uPlantGrow, P.plantGrow);
+  gl.uniform1f(U.uPlantPetals, P.plantPetals);
+  gl.uniform1f(U.uPlantBloom, P.plantBloom);
+  gl.uniform1f(U.uPlantWilt, P.plantWilt);
+  gl.uniform3fv(U.uPlantCol, P.plantCol);
+  gl.uniform1f(U.uPlantSeed, P.plantSeed);
+  gl.uniform1f(U.uPlantLight, P.plantLight);
   gl.uniform1fv(U.uTE, P.te);
   gl.uniform1f(U.uTEW, P.teW);
   gl.uniform1f(U.uTED, P.teD);
@@ -4243,6 +4644,19 @@ function frame(now) {
         ' &nbsp; 生长 <b>' + spellGrow.toFixed(2) + '</b>' +
         ' &nbsp; 存活 <b>' + spellFade.toFixed(2) + '</b>' +
         ' &nbsp; 键 <span class="warm">' + spell.bond.toFixed(2) + '</span><br>' +
+        /* P21：世界那一行 —— 世界自己的钟（不是 spell 的）：有没有花、阶段、年龄。
+           ?flower=0 / ?world=0 时整行不输出 ⇒ HUD 与 P20 逐字同（金标连文字一起比）。 */
+        (world.plant && P.flowerW > 0.5 && P.world > 0.5
+          ? '世界 <b>' + (world.plant.traits.petals > 0
+              ? (world.plant.traits.petals | 0) + ' 瓣' : '无折·草') + '</b>' +
+            ' · ' + ['种子', '芽', '开花', '谢'][world.plant.stage] +
+            (world.plant.wiltReason ? '(' + world.plant.wiltReason + ')' : '') +
+            ' · 年龄 <b>' + world.plant.age.toFixed(1) + '</b>s' +
+            ' · 生长 <b>' + world.plant.grown.toFixed(2) + '</b>' +
+            ' &nbsp; 折=' + world.plant.traits.bestA.toFixed(2) +
+            ' &nbsp; C=' + world.plant.traits.cap.toFixed(2) +
+            ' &nbsp; 湿=' + world.plot.moisture.toFixed(2) + '<br>'
+          : '') +
         (ink.lastMeasure && ink.fired
           ? '<span class="warm">墨迹驱动</span> · ' + ink.lastMeasure.strokeCount + ' 笔' +
             ' &nbsp; m=' + ink.lastMeasure.bestM + ' A=' + ink.lastMeasure.bestA.toFixed(2) +
@@ -4386,6 +4800,13 @@ for (const k of IMAGE_KEYS) {
   const v = QS.get(k);
   if (v !== null && !isNaN(parseFloat(v))) P[k] = parseFloat(v);
 }
+// ?yaw=&pitch=&dist= —— 只给诊断：换一个机位（G6：花停在**世界坐标**，镜头绕着看）。
+for (const k of ['yaw', 'pitch', 'dist']) {
+  const v = QS.get(k);
+  if (v !== null && !isNaN(parseFloat(v))) cam[k] = parseFloat(v);
+}
+// ?ty= —— 只给诊断：视点高度偏移（看花时把镜头降到花的高度；默认 0 逐位不变）。
+if (QS.get('ty') !== null && !isNaN(parseFloat(QS.get('ty')))) camTy = parseFloat(QS.get('ty'));
 // ?penw=0 —— 关掉极向，用于金标对照（应当与加极向之前逐位一致）。
 // 它是调试后门而不是形态旋钮：penW 的正式来源是笔宽这个世界常数。
 if (QS.get('penw') !== null && !isNaN(parseFloat(QS.get('penw')))) {
@@ -4443,6 +4864,13 @@ if (QS.get('tri') !== null && !isNaN(parseFloat(QS.get('tri')))) {
 if (QS.get('world') !== null && !isNaN(parseFloat(QS.get('world')))) {
   P.world = parseFloat(QS.get('world')) > 0.5 ? 1 : 0;
 }
+// ?flower=0 —— 关掉 P21 的植物（世界里那株花），逐位回到 P20 的画面（金标）。
+// 它不是形态旋钮：有没有花由谱决定（瓣数 = 角向谱的折）。
+if (QS.get('flower') !== null && !isNaN(parseFloat(QS.get('flower')))) {
+  P.flowerW = parseFloat(QS.get('flower')) > 0.5 ? 1 : 0;
+}
+// ?dry=1 —— 只给诊断：把地块湿度清零（R3 缺水的蔫 / 渴死，G3）。
+if (QS.get('dry') === '1') world.plot.moisture = 0;
 // ?multi=0 —— 关掉多体：即使墨迹分成两簇也只渲染一团（金标 / 对照）。
 if (QS.get('multi') !== null && !isNaN(parseFloat(QS.get('multi')))) {
   P.multiOn = parseFloat(QS.get('multi')) > 0.5 ? 1 : 0;
