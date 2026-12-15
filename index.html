@@ -593,6 +593,9 @@ uniform float uAniso;
 uniform float uAxis;
 uniform float uDensity;
 uniform float uExposure;
+/* P20：地面光斑是否跟着曝光走（1 = 跟，0 = P13 的老行为）。
+   地面亮是**场投到地上的光**，它和场是同一个光源 —— 见下方 bg 合成处的说明。 */
+uniform float uExpG;
 uniform vec3  uLight;
 uniform int   uSteps;
 /* P11：真法线开关。
@@ -607,6 +610,14 @@ uniform float uNrm;
    不是替换基材。uPhaseW=0 时整段不进，逐位等于 P10 的画面（金标）。 */
 uniform vec3  uPhase;
 uniform float uPhaseW;
+/* P18 纹理与色相按相分家（M3 + M6）。
+   晶：胞状（噪声量化成台阶 → 等值面变成块面）/ 青白锚；浆：丝状（高频 + 快）/ 品红紫锚；
+   流：低频慢涌 / 琥珀锚。uTexW=0 时整段不进，逐位回到 P17 的画面（金标）。 */
+uniform float uTexW;
+/* P20 这一次（hash 种子）：噪声相位由墨迹采样点的哈希给出 —— 同一个形状画两遍
+   不该是同一张贴图。uSeedW=0 时整段不进（金标：逐位回到 P19 的画面）。 */
+uniform float uSeed;
+uniform float uSeedW;
 /* P12.1 书写前沿：生长球心从原点搬到**笔尖**。
    uPen —— 笔尖的世界坐标（每帧由墨迹的弧长参数插值）。
    uPenOn —— 0 关（金标：与没有前沿时逐位一致）。与极向的 uPenW 不同名
@@ -812,6 +823,21 @@ vec3 phaseTint(vec3 c, vec3 p, float d, float rim, float T) {
     fluid = mix(fluid, fluid * vec3(0.86, 1.04, 1.24), 0.38 * rim);
     c = mix(c, fluid, uPhase.z);
   }
+  /* P18 色相锚（// LOOK:）：每相一个色相 —— 青白 / 品红紫 / 琥珀。
+     P11.2 的 phaseTint 只是"乘一个色偏"：冷端蓝紫的六个预设乘完还是一个颜色。
+     这里拉的是**色度**（不是亮度）：把 c 向同亮度的锚色混 62%，
+     于是三相同一团冷色也落到三个不同的色相上。
+     uTexW=0 时整段不进，逐位回到 P17（金标）。 */
+  if (uTexW > 0.5) {
+    vec3 aC = vec3(0.42, 0.86, 1.30);
+    vec3 aP = vec3(1.10, 0.36, 1.25);
+    vec3 aF = vec3(1.30, 0.74, 0.36);
+    vec3 an = aC * uPhase.x + aP * uPhase.y + aF * uPhase.z;
+    float wn = clamp(uPhase.x + uPhase.y + uPhase.z, 0.0, 1.0);
+    float l  = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float la = max(dot(an, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
+    c = mix(c, an * (l / la), 0.62 * wn);
+  }
   return c;
 }
 
@@ -1002,6 +1028,11 @@ float fieldDensity(vec3 p, float grainAmt) {
   // 真正给结构的是域位移：沿径向把壳揉皱，射线第一次撞上的位置就有了形状。
   // 位移幅度必须和壳厚同量级 —— 超过它，壳会被撕成孤立颗粒（"锈海绵"）。
   float nLow = 0.5, nHi = 0.5, n = 0.5, wisp = 1.0;
+  /* P18 纹理按相分家：晶 = 胞状（量化成块面）、浆 = 丝状（高频 + 快）、流 = 低频 + 慢。
+     只有 uPhaseW 与 uTexW 都开时权重才非零 —— ?tex=0 时三者全 0，
+     下面每个式子都退化成 P17 的原式（逐位金标）。 */
+  float tC = 0.0, tP = 0.0, tF = 0.0;
+  if (uPhaseW > 0.5 && uTexW > 0.5) { tC = uPhase.x; tP = uPhase.y; tF = uPhase.z; }
   // 求导调用仍传 grainAmt=0 ⇒ ga 精确为 0，余烬不会污染法线。
   float ga = grainAmt;
   if (uTri > 0.5) ga = min(1.0, grainAmt * (1.0 + 0.75 * uDecay));
@@ -1012,14 +1043,28 @@ float fieldDensity(vec3 p, float grainAmt) {
     vec3 dir = vec3(cos(phN) * cos(phi), sin(phi), sin(phN) * cos(phi));
     // 等值面要"斜着绕"才是丝；纯 dir 采样得到的是从中心射出的锥面（海胆刺）。
     // 让半径进采样坐标：环向用 phN（含 twist），径向用 r —— 两者交叉就成螺旋带。
-    vec3 sLow = vec3(cos(phN) * 2.6, r * 5.0, sin(phN) * 2.6);
-    vec3 sHi  = vec3(cos(phN) * 5.5, r * 11.0, sin(phN) * 5.5);
-    nLow = turb(sLow + vec3(0.0, uTime * 0.35, 0.0));
-    nHi  = turb(sHi  + vec3(uTime * 0.22, 0.0, uTime * 0.31));
-    n = 0.62 * nLow + 0.38 * nHi;
+    float fLow = 1.0 - 0.45 * tF;        // 流：频率降 45%
+    float fHi  = 1.0 + 0.35 * tP;        // 浆：高频再往上推
+    vec3 sLow = vec3(cos(phN) * 2.6, r * 5.0, sin(phN) * 2.6) * fLow;
+    vec3 sHi  = vec3(cos(phN) * 5.5, r * 11.0, sin(phN) * 5.5) * fHi;
+    float tS  = 1.0 - 0.65 * tF;         // 流：慢
+    float tPk = 1.0 + 1.60 * tP;         // 浆：快
+    // P20：噪声坐标的平移 = 这一笔墨迹的哈希（没有随机数，同一笔永远同一张）
+    vec3 so = vec3(0.0);
+    if (uSeedW > 0.5) so = vec3(uSeed * 31.7, uSeed * 17.3, uSeed * 43.1);
+    nLow = turb(sLow + so + vec3(0.0, uTime * 0.35 * tS, 0.0));
+    nHi  = turb(sHi  + so * 1.7 + vec3(uTime * 0.22 * tPk, 0.0, uTime * 0.31 * tPk));
+    // 晶：胞状 —— 把噪声量化成 5 级台阶：等值面变平、相邻块面之间是陡跳，
+    // 壳被位移成一块一块的平面（切面），而不是连续的云。
+    nLow = mix(nLow, floor(nLow * 5.0) / 5.0, tC);
+    nHi  = mix(nHi,  floor(nHi  * 5.0) / 5.0, tC);
+    float wl = 0.62 - 0.25 * tP;
+    float wh = 0.38 + 0.25 * tP;
+    n = wl * nLow + wh * nHi;
     // pow 让"亮的地方是少数"，暗处才有洞（§25 Grain）。
-    // 幂次 2.6 是关键：1.7 出来的只是"脏"，2.6 才是"丝"。
+    // 幂次 2.6 是关键：1.7 出来的只是"脏"，2.6 才是"丝"。浆再往上拉 2 级。
     float sharp = (uTri > 0.5) ? 3.2 + 4.5 * uDecay : 3.2;
+    sharp += 2.0 * tP;
     wisp = pow(clamp(n * 1.05, 0.0, 1.0), sharp) * 4.0;
   }
   float warp = (nLow - 0.5) * 2.0 * 0.055 * ga;
@@ -1207,6 +1252,18 @@ vec3 groundColor(vec3 p, float dAbove) {
   float g = exp(-pow(r / max(uGlowR, 0.28), 3.0));
   // 颜色跟着热（uHeat 是读数）：冷的装置投冷光，热的投暖光。
   vec3 tint = mix(vec3(0.30, 0.44, 0.90), vec3(1.00, 0.52, 0.19), uHeat);
+  /* P18：地面受的是**场的颜色** —— 相态有了色相锚之后，光斑也必须换到同一个锚上，
+     否则冰晶法阵（heat 0.87）会在地上投一圈琥珀色，第一眼又读成"热的"。
+     亮度量纲保持一致（锚先按自身亮度归一，再乘 0.50+0.25·heat）。
+     uTexW=0 或 uPhaseW=0 时这段不进，逐位回到 P13/P17 的热 ramp（金标）。 */
+  if (uPhaseW > 0.5 && uTexW > 0.5) {
+    vec3 an = vec3(0.42, 0.86, 1.30) * uPhase.x
+            + vec3(1.10, 0.36, 1.25) * uPhase.y
+            + vec3(1.30, 0.74, 0.36) * uPhase.z;
+    float la = max(dot(an, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
+    float wp = clamp(uPhase.x + uPhase.y + uPhase.z, 0.0, 1.0);
+    tint = mix(tint, an * ((0.50 + 0.25 * uHeat) / la), wp);
+  }
   /* 地面**必须有粗糙度**：一块纯色平面在画面上读作"雾"，不读作"地"。
      turb 是现成的、静态的（不含 uTime）⇒ 静帧可复现，也省得再写一套噪声。 */
   float rough = 0.42 + 0.62 * turb(vec3(p.x * 2.6, p.z * 3.1, 1.0))
@@ -1311,7 +1368,10 @@ void main() {
         // 边缘发光：旧版拿 normalize(p)（从原点向外的径向）当法线，所以壳是球面、
         // "侧影"处才厚 —— 两条指令换一个球体感。这是八种形状看起来像同一个球
         // 最直接的原因（见 PLAN_magic §2.1）。
-        float rim = pow(1.0 - abs(dot(normalize(p + vec3(1e-5)), rd)), 2.2);
+        // P17：法线提成块外变量 nrm —— 晶的镜面与菲涅尔要用它。不打开 uNrm 时
+        // 它就是旧的径向法线（同一表达式），所以 uPhaseW=0 时逐位不受影响。
+        vec3 nrm = normalize(p + vec3(1e-5));
+        float rim = pow(1.0 - abs(dot(nrm, rd)), 2.2);
         float shade = 0.62 + 0.72 * lit;
 
         /* P11.1：真法线 = 场的负梯度（前向差分，4 次采样）。
@@ -1344,7 +1404,7 @@ void main() {
           float g2 = gx * gx + gy * gy + gz * gz;
           // 均匀区（g2≈0）没有法线可言，退回旧式 —— 那里是雾，本来就没有面
           if (g2 > 1e-9) {
-            vec3 nrm = -vec3(gx, gy, gz) * inversesqrt(g2);
+            nrm = -vec3(gx, gy, gz) * inversesqrt(g2);
             // nrm=1：轮廓也换成真法线（结构最强，但"侧影发光"会挪到体内）
             // nrm=2：轮廓保持径向（保留旧版的边缘光），只用真法线做面朝向
             if (uNrm < 1.5) rim = pow(1.0 - abs(dot(nrm, rd)), 2.2);
@@ -1363,17 +1423,62 @@ void main() {
         }
 
         vec3 em = emission(p, d);
-        /* 相态：与基材相乘之后再加一层。uPhaseW=0 时 em 不变 —— 逐位金标。
-           T 在这里重算一遍（emission 内部的那个没有暴露出来）：4 条指令，
-           换来"相态不许改动温度"这条分界 —— 相态只能改材质，不能改读数。 */
+        /* P17：相态 = 光学模型。
+           之前相态只乘色（phaseTint），三相共用同一个 a、同一个 shade、同一个 rim；
+           所以九种形状只是同一种光换三个色偏。现在每相有一组自己的光学系数，
+           直接作用在渲染方程里：吸收（σ 的倍率）、发射、明暗、边界硬度、镜面。
+           uPhaseW=0 时整段不进，合成的每一项都与 P16 逐位一致（金标）。 */
+        float aP = a;   // 发射累积（这一层有多少物质在发光）
+        float aT = a;   // 透射衰减（吸收 = 挡不挡后面的光）
+        float emP = 1.0;
+        vec3  specP = vec3(0.0);
         if (uPhaseW > 0.5) {
           float tp = 1.0 - exp(-d * 1.05);
           float Tp = mix(tp * (1.0 - 0.85 * tp), tp * tp, uHeat);
           em = phaseTint(em, p, d, rim, Tp);
+
+          float wx = uPhase.x, wy = uPhase.y, wz = uPhase.z;
+          float wn = clamp(1.0 - wx - wy - wz, 0.0, 1.0);
+          /* 材料表（// LOOK:）：不是墨迹里的读数，是「这种物质怎么跟光打交道」。
+             晶 —— 固体：吸收高（内部暗）、发射低（只透边缘）、有镜面与菲涅尔、边界硬；
+             浆 —— 纯光：吸收≈0、发射全、不吃明暗（shade=1）、没有面；
+             流 —— 液体：吸收中、发射中、宽而弱的反光、边界软、薄处透厚处深。
+             ⚠「吸收」乘的是**透射**（aT），不是发射（aP）：浆吸收 0 的意思是
+             「光可以穿过它」，不是「它不发光」—— 两者混起来会把血浆整团删掉。 */
+          float abW   = wn * 1.0 + wx * 1.90 + wy * 0.08 + wz * 0.60;
+          float emW   = wn * 1.0 + wx * 0.62 + wy * 1.35 + wz * 0.85;
+          float shW   = wn * 1.0 + wx * 0.85 + wy * 0.00 + wz * 0.50;
+          // 边界硬度：晶 窄带硬切（0.08→0.18），流 密度^0.6 软边，浆 没有面（1.0）
+          float hC    = smoothstep(0.08, 0.18, d);
+          float hF    = pow(clamp(d, 0.0, 1.0), 0.6);
+          float edgeK = wn * 1.0 + wx * hC + wy * 1.0 + wz * hF;
+          // 边界乘在两者上；吸收只乘进 aT 的 σ
+          aP = edgeK * a;
+          aT = edgeK * (1.0 - exp(-sigma * dt * abW));
+          emP = emW;
+          // ③ 浆：发光体不需要被打亮 —— shade → 1（"都有身体"的根在这里）
+          shade = mix(1.0, shade, shW);
+          // ④ 流：亚表面 —— 薄处（trans 高）亮、厚处深
+          em *= mix(1.0, 0.45 + 0.90 * trans, wz);
+          // ② 晶的镜面 + 菲涅尔（用已有的梯度法线 nrm）；流的宽而弱的反光
+          vec3 Hv = normalize(L - rd);
+          float ndh  = max(dot(nrm, Hv), 0.0);
+          float ndh2 = ndh * ndh;
+          float ndh4 = ndh2 * ndh2;
+          float ndh8 = ndh4 * ndh4;
+          float spN  = ndh8 * ndh8 * ndh8 * ndh8;          // ndh^32
+          float fr   = 1.0 - abs(dot(nrm, rd));
+          float fres = fr * fr * fr;
+          float spW  = wx * (spN * 4.00 + fres * 0.90)
+                     + wz * (ndh4 * 0.50 + fres * 0.25);
+          vec3 spCol = mix(vec3(0.78, 0.92, 1.14), vec3(1.00, 0.88, 0.72),
+                           clamp(wz / max(wx + wz, 1e-3), 0.0, 1.0));
+          specP = spCol * spW;
         }
 
-        col += trans * em * a * shade * (0.42 + 1.70 * rim);
-        trans *= 1.0 - a;
+        col += trans * em * emP * aP * shade * (0.42 + 1.70 * rim);
+        col += trans * specP * aP;
+        trans *= 1.0 - aT;
         if (trans < 0.008) break;
       }
     }
@@ -1387,6 +1492,8 @@ void main() {
      「体积遮住地面」是自然的（我们看得见场，看不见它背后的地）。
      只有近处那一层尘埃要加在合成之后，否则它会被自己的场挡掉（见下面）。 */
   float dustVisible = 0.0;
+  float gndW = 0.0;
+  vec3  gndC = vec3(0.0);
   if (uWorld > 0.5) {
     if (tPl > 0.0) {
       vec3 gp = ro + rd * tPl;
@@ -1399,14 +1506,22 @@ void main() {
       if (uMulti > 0.5) {
         dAbove += groundLight(length(vec2(gp.x - uC2.x, gp.z - uC2.z)) / max(uS2, 0.35));
       }
-      bg = mix(bg, groundColor(gp, dAbove), smoothstep(9.0, 2.4, length(gp.xz)));
+      gndW = smoothstep(9.0, 2.4, length(gp.xz));
+      gndC = groundColor(gp, dAbove);
     }
     // 尘埃的亮度跟着这次事件：主体在发光 ⇒ 亮；剩余烬 ⇒ 更亮一点（被烧起来的灰）
     dustVisible = dustAir(uv) * (0.20 + 0.55 * uFade + 0.85 * uEmber);
-    bg += vec3(0.62, 0.70, 0.92) * dustVisible * 0.030;
   }
 
-  // 曝光只给场，不给背景 —— 背景吃曝光会把整幅画的底色抬成灰，所有预设一起发灰。
+  /* 曝光只给「场」与「场照亮的地面」，不给暗场背景与空气尘埃 ——
+     背景吃曝光会把整幅画的底色抬成灰，所有预设一起发灰。
+     P20：地面光斑是**场投到地上的光**，必须跟着场的曝光走。不跟的后果实测过：
+     法阵的曝光被二分一路压到 0.08 才勉强碰到目标，画面上场几乎看不见、
+     只剩地上三圈亮环 —— 因为地面那份亮度根本不随 uExposure 变，成了压不掉的下限。
+     uExpG=1 时地面乘 uExposure；?expw=0 时 uExpG=0，回到 P13 的老行为（金标逐像素）。 */
+  float eG = mix(1.0, uExposure, uExpG);
+  bg = mix(bg, gndC * eG, gndW);
+  if (uWorld > 0.5) bg += vec3(0.62, 0.70, 0.92) * dustVisible * 0.030;
   col = col * uExposure + bg * trans;
 
   /* WORLD: 近处的尘埃。加在合成之后 ⇒ 不被体积遮挡（它就在镜头和体积之间）。
@@ -1536,12 +1651,12 @@ const U = locs(progScene, [
   'uRes','uTime','uCamPos','uCamBasis','uTanHalfFov',
   'uShells','uRho','uWidth','uWeight','uFill','uRD','uRDW','uRDOnly',
   'uSA','uSC','uSS','uNorm','uCyl','uTwist','uSpin','uSquash',
-  'uHeat','uGrain','uCore','uHole','uPenW','uPolPhi0','uDensity','uExposure',
+  'uHeat','uGrain','uCore','uHole','uPenW','uPolPhi0','uDensity','uExposure','uExpG',
   'uAniso','uAxis',
   'uLight','uSteps','uGrow','uFade','uTri','uDecay','uNrm',
   'uWorld','uGroundY','uGlowR','uEmber',
   'uMulti','uC2','uS2',
-  'uPhase','uPhaseW',
+  'uPhase','uPhaseW','uTexW','uSeed','uSeedW',
   'uPen','uPenOn',
   'uTE','uTEW','uTED','uTAge',
   'uFl','uFlS','uFlW',
@@ -1575,6 +1690,82 @@ function makeTarget(w, h) {
 
 let rtScene = null, rtA = null, rtB = null;
 let bw = 1, bh = 1;
+/* P20 曝光归一：把同一个场在峰值状态渲到一张 48×30 的小靶上，**跑完和屏幕同一条管线**
+   （场景 → 亮部提取 → 横/纵模糊 → ACES/γ/暗角），二分求 exposure 使屏幕平均亮度等于
+   EXPO_TARGET。为什么不是「只量场、按线性通量去除」：
+   ① 线性均值相同的两幅画，亮斑集中的那张被 ACES 压得更多 —— 实测线性归一后显示均值仍差 1.60×；
+   ② 只量场（不含 bloom / 地面 / 尘埃 / 暗角）时，九预设的屏幕均值还差 1.21× ——
+      那 21% 正是探针没看的那几层。所以要量的必须是「屏幕上的那张图」。
+   只在点火后跑一次；?expw=0 时整段不进（金标）。 */
+const PW = 180, PH = 116;
+let rtProbe = null, rtProbeB = null, rtProbeC = null;
+let expoDirty = true, expoProbeOK = true;
+const PFB = new Float32Array(PW * PH * 4);
+const EXPO_TARGET = 0.135;                   // 屏幕平均显示亮度目标（≈ p14 九预设的均值）
+
+/* 以给定 exposure 走完一遍 48×30 的整条管线，返回显示平均亮度。
+   最后写到 rtProbeB，读回 PFB。 */
+function probeMean(e) {
+  gl.useProgram(progScene);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, rtProbe.fbo);
+  gl.viewport(0, 0, PW, PH);
+  gl.uniform2f(U.uRes, PW, PH);
+  gl.uniform1f(U.uGrow, 1.0);
+  gl.uniform1f(U.uFade, 1.0);
+  gl.uniform1f(U.uDecay, 0.0);
+  gl.uniform1f(U.uEmber, 0.0);
+  gl.uniform1f(U.uPenOn, 0.0);
+  gl.uniform1f(U.uExposure, e);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  // 亮部提取 + 横模糊（与 pass 2 同参）
+  gl.useProgram(progBlur);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, rtProbeB.fbo);
+  gl.viewport(0, 0, PW, PH);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, rtProbe.tex);
+  gl.uniform1i(UB.uTex, 0);
+  gl.uniform2f(UB.uTexel, 1 / PW, 0);
+  gl.uniform1f(UB.uBright, 1);
+  gl.uniform1f(UB.uThresh, 0.35);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  // 纵模糊
+  gl.bindFramebuffer(gl.FRAMEBUFFER, rtProbeC.fbo);
+  gl.bindTexture(gl.TEXTURE_2D, rtProbeB.tex);
+  gl.uniform2f(UB.uTexel, 0, 1 / PH);
+  gl.uniform1f(UB.uBright, 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  // 合成：ACES → γ → 暗角 → 抖动，和屏幕上那一趟同一个 shader
+  gl.useProgram(progComp);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, rtProbeB.fbo);
+  gl.viewport(0, 0, PW, PH);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, rtProbe.tex);
+  gl.uniform1i(UC.uScene, 0);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, rtProbeC.tex);
+  gl.uniform1i(UC.uBloom, 1);
+  gl.uniform2f(UC.uRes, PW, PH);
+  gl.uniform1f(UC.uBloomAmt, P.bloom);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  gl.bindFramebuffer(gl.FRAMEBUFFER, rtProbeB.fbo);
+  gl.readPixels(0, 0, PW, PH, gl.RGBA, gl.FLOAT, PFB);
+  /* 只在「屏幕上看得见、也算得着」的那块取均值：与 tools/luma_probe.py 的 ROI
+     完全一致（900×580 视口里 x∈[4,596)、y∈[98,512) —— 右侧面板与 HUD 之外），
+     否则探针量的是整块画布（含面板遮住的右三分之一和暗角边缘），
+     屏幕上的均值会比探针高 1.5 倍 —— 实测过。 */
+  const RX0 = Math.round(4 / 900 * PW), RX1 = Math.round(596 / 900 * PW);
+  const RY0 = Math.round((1 - 512 / 580) * PH), RY1 = Math.round((1 - 98 / 580) * PH);
+  let s = 0, cnt = 0;
+  for (let row = RY0; row < RY1; row++) {
+    for (let col = RX0; col < RX1; col++) {
+      const k = (row * PW + col) * 4;
+      s += 0.2126 * PFB[k] + 0.7152 * PFB[k + 1] + 0.0722 * PFB[k + 2];
+      cnt++;
+    }
+  }
+  return s / Math.max(1, cnt);
+}
 
 function rebuildTargets() {
   for (const rt of [rtScene, rtA, rtB]) {
@@ -1588,6 +1779,11 @@ function rebuildTargets() {
   bh = Math.max(1, ch >> 2);
   rtA = makeTarget(bw, bh);
   rtB = makeTarget(bw, bh);
+  if (!rtProbe) {
+    rtProbe = makeTarget(PW, PH);
+    rtProbeB = makeTarget(PW, PH);
+    rtProbeC = makeTarget(PW, PH);
+  }
 }
 
 /* ---------------- 参数 ---------------- */
@@ -1703,6 +1899,11 @@ const P = {
   // P11.2：相态权重（晶/等离/流）。默认关到 0 权（ignite 后由测量写入）。
   phase: new Float32Array(3),
   phaseW: 1.0,
+  // P18：纹理（胞/丝/低频）与色相锚按相分家。texW=0 逐位回到 P17（金标）。
+  texW: 1.0,
+  // P20：这一次的 hash 种子（噪声相位）。seedW=0 逐位回到 P19（金标）。
+  seed: 0.0,
+  seedW: 1.0,
   // P12.1：书写前沿。pen 是笔尖（世界坐标，每帧由弧长插值写入），
   // penOn=0 时 shader 里整段不进 —— 与没有前沿时逐位一致（金标）。
   pen: new Float32Array(3),
@@ -1725,6 +1926,10 @@ const P = {
   s2: 1.0,
   density: 1.4,
   exposure: 1.8,
+  /* P20：曝光归一。expW=1 时 exposure 由**测得的通量**给（48×30 探针，见 frame()）；
+     expW=0（?expw=0）保留预设里手调的那九个数 —— 金标对照。 */
+  expW: 1.0,
+  flux: 0.0,
   bloom: 1.50,
   steps: 96,
   autoRotate: true
@@ -1789,7 +1994,7 @@ const SLIDERS = {
   //   density 由弧长测得出、heat 由反应的应力/结构/浓度测得出 ——
   //   它们有测量来源，留在面板上就是绕过测量的后门。
   'g-image': [
-    { k: 'exposure', label: '曝光',    min: 0.3, max: 2.6, step: 0.02, fmt: v => v.toFixed(2) },
+    { k: 'exposure', label: '曝光',    min: 0.3, max: 4.0, step: 0.02, fmt: v => v.toFixed(2) },
     { k: 'bloom',    label: '辉光',    min: 0,   max: 2.5, step: 0.05, fmt: v => v.toFixed(2) }
   ]
 };
@@ -1812,6 +2017,8 @@ function buildUI() {
       inp.min = s.min; inp.max = s.max; inp.step = s.step; inp.value = P[s.k];
       inp.addEventListener('input', () => {
         P[s.k] = parseFloat(inp.value);
+        // 手动拖曝光 = 接管：退出自动归一（否则下一次点火会被探针改回去）
+        if (s.k === 'exposure') P.expW = 0;
         val.textContent = s.fmt(P[s.k]);
         markPreset(null);
       });
@@ -1863,6 +2070,7 @@ function applyPreset(name) {
   // 只剩"怎么拍"允许预设指定：同一笔墨迹只能有一种温度，
   // 因为温度是反应剧烈程度的读数，不是打光选择。
   P.exposure = p.exposure;
+  P.expW = 1;          // 换预设 = 回到自动曝光（URL ?expw=0 / ?exposure= 在之后解析）
   P.bloom = p.bloom;
   if (p.cam) { cam.yaw = p.cam.yaw; cam.pitch = p.cam.pitch; cam.dist = p.cam.dist; }
   velYaw = velPitch = 0;
@@ -2165,6 +2373,17 @@ function measureInk(strokes) {
     for (const p of rsmp) pts.push({ x: p.x, y: p.y, w: 1 });
   }
   if (pts.length < 6 || arc < 0.04) return null;
+
+  // ---- 0. 这一次的种子（P20）：噪声的相位必须随墨迹变 ----
+  // 前 19 期噪声相位是固定的：同样的参数 = 同一张贴图，「同一个魔法画两遍」
+  // 与「只画一遍」逐位相同 —— PLAN_magic 的第 5 条代理量（是这一次）一直没实现。
+  // 种子里没有随机数：它只由这笔墨迹的重采样点决定，同一笔永远同一结果。
+  let seedH = 2166136261 >>> 0;
+  for (const p of pts) {
+    seedH = Math.imul(seedH ^ ((p.x * 4096) | 0), 16777619) >>> 0;
+    seedH = Math.imul(seedH ^ ((p.y * 4096) | 0), 16777619) >>> 0;
+  }
+  const seed = seedH / 4294967296;
 
   // ---- 1. 质心：弧长加权。这是场的原点（ManaUnity 里是发射体质量重心） ----
   let W = 0, cx = 0, cy = 0;
@@ -2967,6 +3186,7 @@ function measureInk(strokes) {
     anisoRaw, axisRaw, aim, gap: gapMin, fillCov, curv, chir, closed, hollow,
     AH, PH, bestM, bestA, specPeak, peakM, hasStruct,
     stress, struct, charge, burst, loop, dilute, bond,
+    seed,
     multi, c2x, c2y, s2, sep,
     // 相态权重（晶/等离/流），P16 起 Σ = 1
     phase,
@@ -3237,6 +3457,10 @@ function ignite() {
   P.phase[0] = M.phase[0];
   P.phase[1] = M.phase[1];
   P.phase[2] = M.phase[2];
+  // P20：这一笔的 hash 种子（噪声相位）。?sd= 只给诊断强制一个值。
+  P.seed = (seedOverride !== null) ? seedOverride : M.seed;
+  // 墨迹换了 ⇒ 通量变了 ⇒ 重算曝光
+  expoDirty = true;
 
   // 时间轴也从这一笔墨迹长出来。σ 与 Life 都只依赖 Bond，
   // 所以"同一笔墨迹只能有一种节奏"，和"只能有一种温度"是同一条纪律。
@@ -3610,6 +3834,8 @@ let spellGrow = 1, spellFade = 1, spellAge = 1;
 let spellDecay = 0, spellEmber = 0, spellFadeDur = 0.75;
 // ?ted= —— 只给沙盘用：固定 T_end，让同一组系数在任何预设下都画出同一条包络。
 let teDOverride = null;
+// ?sd= —— 只给诊断：强制噪声种子（验证「异 hash → 有差异」用）。
+let seedOverride = null;
 
 // 单帧模式固定年龄，方便截"生长中"的图：?age=0.3
 // 不给 age 就停在**各自的峰值**（life×0.92）—— 六预设的 life 不同，
@@ -3866,6 +4092,7 @@ function frame(now) {
   gl.uniform1f(U.uAxis, P.axis);
   gl.uniform1f(U.uDensity, P.density);
   gl.uniform1f(U.uExposure, P.exposure);
+  gl.uniform1f(U.uExpG, P.expW > 0.5 ? 1.0 : 0.0);
   gl.uniform3f(U.uLight, 0.46, 0.78, 0.42);
   gl.uniform1f(U.uGrow, spellGrow);
   gl.uniform1f(U.uFade, spellFade);
@@ -3887,6 +4114,9 @@ function frame(now) {
   gl.uniform1f(U.uNrm, P.nrm);
   gl.uniform3fv(U.uPhase, P.phase);
   gl.uniform1f(U.uPhaseW, P.phaseW);
+  gl.uniform1f(U.uTexW, P.texW);
+  gl.uniform1f(U.uSeed, P.seed);
+  gl.uniform1f(U.uSeedW, P.seedW);
   gl.uniform3fv(U.uPen, P.pen);
   gl.uniform1f(U.uPenOn, P.penOn);
   gl.uniform1fv(U.uTE, P.te);
@@ -3906,6 +4136,30 @@ function frame(now) {
   gl.uniform1i(U.uSteps, Math.min(160, P.steps | 0));
 
   gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  /* --- P20：曝光归一（每个 ink 一次）---
+     上一步已经把这一帧的全部场 uniform 设好了。这里把它们改成「峰值状态」
+     （grow=fade=1、decay=0、ember=0、不画笔尖），以不同 exposure 走完整条管线
+     （含世界层 / bloom / ACES / γ / 暗角），二分求屏幕平均显示亮度 = EXPO_TARGET 的那一档。
+     expw=0 时整段不进：exposure 留着预设里的手调值（金标）。 */
+  if (expoDirty) {
+    expoDirty = false;
+    if (P.expW > 0.5 && hasFloatRT && expoProbeOK && rtProbe && rtProbeB && rtProbeC) {
+      let lo = 0.05, hi = 8.0, ok = true;
+      for (let it = 0; it < 14; it++) {
+        const mid = 0.5 * (lo + hi);
+        const m = probeMean(mid);
+        if (gl.getError() !== gl.NO_ERROR) { ok = false; break; }
+        if (m < EXPO_TARGET) lo = mid; else hi = mid;
+      }
+      if (ok) {
+        P.flux = probeMean(1.0);                // 读数：曝光=1 时屏幕有多亮
+        P.exposure = clamp(0.5 * (lo + hi), 0.08, 8.0);
+      } else {
+        expoProbeOK = false;   // 读不回浮点：退回手调曝光，不静默写 NaN
+      }
+    }
+  }
 
   /* --- pass 2：亮部提取 + 横向模糊（1/4 分辨率） --- */
   gl.useProgram(progBlur);
@@ -4158,6 +4412,23 @@ if (QS.get('nrm') !== null && !isNaN(parseFloat(QS.get('nrm')))) {
 // 它也不是旋钮：相态只能从测量的组合来，手选就是"面板上又一个绕过后门的入口"。
 if (QS.get('phase') !== null && !isNaN(parseFloat(QS.get('phase')))) {
   P.phaseW = parseFloat(QS.get('phase')) > 0.5 ? 1 : 0;
+}
+// ?tex=0 —— 关掉 P18 的相态纹理与色相锚，逐位回到 P17（金标）。
+if (QS.get('tex') !== null && !isNaN(parseFloat(QS.get('tex')))) {
+  P.texW = parseFloat(QS.get('tex')) > 0.5 ? 1 : 0;
+}
+// ?seed=0 —— 关掉 P20 的 hash 种子（噪声相位），逐位回到 P19 的画面（金标）。
+// ?sd=<0..1> 只给诊断：强制种子值（验证"异 hash ⇒ 有差异"）。
+if (QS.get('exposure') !== null) P.expW = 0;   // 显式曝光覆盖 ⇒ 不做归一
+// ?expw=0 —— 关掉 P20 的曝光归一，回到预设里的手调曝光（金标）。
+if (QS.get('expw') !== null && !isNaN(parseFloat(QS.get('expw')))) {
+  P.expW = parseFloat(QS.get('expw')) > 0.5 ? 1 : 0;
+}
+if (QS.get('seed') !== null && !isNaN(parseFloat(QS.get('seed')))) {
+  P.seedW = parseFloat(QS.get('seed')) > 0.5 ? 1 : 0;
+}
+if (QS.get('sd') !== null && !isNaN(parseFloat(QS.get('sd')))) {
+  seedOverride = parseFloat(QS.get('sd'));
 }
 // ?write=0 —— 关掉书写前沿（P12.1 的金标对照）。
 if (QS.get('write') !== null && !isNaN(parseFloat(QS.get('write')))) {
