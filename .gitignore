@@ -33,3 +33,8 @@ _shots/p12/
 _shots/p12d/
 _shots/g2/
 _shots/p13/
+
+# 分化期（P16–P20）的对照页与探针截图：都是历史版本的副本 / 一次性过程图，
+# 要重出用 `git show <rev>:index.html > _old.html`。
+/_*.html
+/_shots/dv/

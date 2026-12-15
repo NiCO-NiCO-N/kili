@@ -1135,6 +1135,57 @@
        style="max-width:100%;margin:14px auto 6px;display:block">
 </div>
 
+<h2>分化 · 九种形状，三种物质（P16–P20）</h2>
+<div class="note">
+  <div class="row"><span class="k">问题在哪</span>
+    <span>前十五期把九种形状<b>长得不一样</b>做完了，但它们一直是<b>同一种光</b>：
+    相态只乘颜色（<code>phaseTint</code>），三相共用同一个 <code>a</code> / <code>shade</code> / <code>rim</code>；
+    相态判据三条又共线（应力 / 曲率 / 覆盖）—— 实测<b>盘 = 涡 = 焰</b> 相态向量逐项相同（L1 = 0.00），
+    四个预设一半以上份额是「中性气体」（旧材质）。结论：<b>缺的不是形状，是物质。</b></span></div>
+  <div class="row"><span class="k">P16 判据去共线</span>
+    <span>换成三个<b>互不共用读数</b>的不变量：<b>回路</b>（闭不闭合 + 有没有结构）/ <b>连续谱</b> / <b>覆盖</b>，
+    Σ 归一 = 1，中性气体清零。实测（<code>tools/measure_probe.js</code>，与面板同源）：
+    晶 = 环 / 三瓣 / 椭圆 / 法阵 / 双子 = <code>1/0/0</code>，浆 = 涡 = <code>0/1/0</code>，
+    流 = 盘 / 焰 = <code>0/0/1</code>，羽流 = <code>0/0.5/0.5</code>；
+    <b>盘 ↔ 涡 L1 0.00 → 2.00</b>。这一期不动 shader —— 它是后面全部工作的前提。</span></div>
+  <div class="row"><span class="k">P17 相态 = 光学模型</span>
+    <span>每相一组 (吸收 / 发射 / 明暗 / 边界 / 镜面) 写进渲染方程，不再只乘色：
+    晶 = 固体（吸收高、边界硬、ndh<sup>32</sup> 镜面 + 菲涅尔，用已有的梯度法线）、
+    浆 = 纯光（吸收≈0、<code>shade = 1</code>、没有面）、流 = 液体（吸收中、<code>d<sup>0.6</sup></code> 软边、薄处透厚处深）。
+    <b>一个坑</b>：吸收必须乘在<b>透射</b>（<code>aT</code>）上而不是发射（<code>aP</code>）上 ——
+    混成一项时浆相（吸收 = 0）被整团删掉，画面直接空。</span></div>
+  <div class="row"><span class="k">P18 纹理与色相</span>
+    <span>晶 = 胞状（噪声量化 5 级台阶）、浆 = 丝状（高频 ×1.35、时间 ×2.6、sharp +2）、
+    流 = 低频慢涌（×0.55 / ×0.35）；每相一个色相锚（青白 205° / 品红 285° / 琥珀 25°），
+    按<b>色度</b>混合保持亮度；地面印子同步换锚 —— 否则冰晶法阵会在地上投一圈琥珀。</span></div>
+  <div class="row"><span class="k">P20 收口</span>
+    <span>① <b>种子</b> = FNV-1a(墨迹采样点)，只平移噪声坐标：同一笔永远同一张，微移 1e-4 即异。
+    ② <b>曝光归一</b>：48×30 探针<b>跑完整条管线</b>（世界层 → bloom → ACES/γ/暗角），
+    在与 <code>tools/luma_probe.py</code> 相同的 ROI 取显示平均亮度，二分 14 次使 = 0.135。
+    只量场差 1.21×、按线性通量差 1.60× —— 探针必须量到「屏幕上的那张图」。
+    ③ 地面光斑是<b>场投到地上的光</b>，跟着曝光走（不跟的话法阵被压到 0.08、场没了只剩地上三圈环）。
+    九预设屏幕平均亮度 <b class="hit">极差 1.97 → 1.03</b>。</span></div>
+  <div class="row"><span class="k">怎么量</span>
+    <span><code>tools/diverge_probe.py</code>：九张静帧五特征（hue / spec / edge / hf / turn）+ 两两距离 + 分簇验收；
+    <code>tools/luma_probe.py</code>：整幅屏幕平均亮度。
+    分簇比（簇内÷簇间）<b>1.02 → 0.50 → 0.58</b>（验收 &lt; 0.6）；
+    色相峰位 晶 205° / 浆 285° / 流 25° → 差 <b class="hit">80 / 100 / 180°</b>（验收 ≥ 30°）；
+    边缘锐度 晶 3.6× 于浆/流。</span></div>
+  <div class="row"><span class="k">没做到的一条</span>
+    <span>P18 写的验收「高频占比 浆 ≥ 2× 流」在等曝光下<b>不成立</b>（0.96×；固定曝光那套 2.90× 有一半来自盘/焰手调过曝把高频压平）。
+    <code>hf</code> 量的是整幅显示域 —— 流相亮环边缘一段台阶就贡献了它的高频，与纹理无关；
+    把流相颗粒压 55% 后 hf 一点没动，证实了这一点。纹理分家现在真正靠色相与边缘撑着。这一条记在案，不冒充通过。</span></div>
+  <div class="row"><span class="k">金标</span>
+    <span><code>?phase=0&amp;tex=0&amp;seed=0&amp;expw=0</code> → 上一版（9ec10c0）逐像素 <b>0/348000、max=0</b>（环 / 涡）；
+    <code>?tex=0&amp;seed=0&amp;expw=0</code>（相态仍开）→ 对 P17 <b>逐字节</b>相同（sha1 一致，环 / 涡）。</span></div>
+  <img src="p17_optics.png" alt="P16 与 P17：相态只乘色 vs 相态=光学模型"
+       style="max-width:100%;margin:14px auto 6px;display:block">
+  <img src="p18_tex.png" alt="P17 与 P18：同一套噪声 vs 纹理与色相按相分家"
+       style="max-width:100%;margin:6px auto 6px;display:block">
+  <img src="p20_norm.png" alt="P18 与 P20：手调曝光（极差 1.97）vs 探针归一（极差 1.03）"
+       style="max-width:100%;margin:6px auto 6px;display:block">
+</div>
+
 <div class="note">
   <div class="row"><span class="k">测什么</span>
     <span>笔数 → 壳数 · 质心 → 原点 · rMean → 半径 · rStd → 壳间距/颗粒 · 协方差 → 各向异性 + 主轴 ·
