@@ -2926,27 +2926,28 @@ function measureInk(strokes) {
   const loop   = closed ? 0.28 : 0;
   const dilute = 1 + 0.22 * (strokeCount - 1);
 
-  /* ---- 相态（P11.2）：把「一种物质」拆成三种，用的全是已有读数 ----
-     PLAN_magic §4 的三条判据：
-       晶   闭合 + 应力高          —— 回路把能量锁住、笔在拧介质 ⇒ 硬边、内部暗
-       等离 开放 + 曲率高 + 单笔   —— 一次挥洒，能量来不及停 ⇒ 拉丝、边缘紫
-       流   填满 + 应力低          —— 大量反应物摊开、不拧 ⇒ 亚表面透光、内部浊
-     写成**连续**权重而不是 if：硬门槛会让一个刚好压线的墨迹在材质上突跳
-     （阈值都是同一批读数，改一点曲率就换相，等于材质成了曲率的函数）。
-     多笔削弱晶体：一笔是"刻"，一笔一笔描是"仪式"（与 dilute 同一个道理）。 */
-  const wCry = clamp((stress - 0.42) / 0.38, 0, 1)
-             * (closed ? 1.0 : 0.30)
-             * (1 - 0.45 * clamp((strokeCount - 1) / 2, 0, 1));
-  const wPla = clamp((curv - 1.30) / 0.90, 0, 1)
-             * (closed ? 0.0 : 1.0)
-             * (strokeCount === 1 ? 1.0 : 0.55);
-  const wFlu = clamp((fillCov - 0.30) / 0.25, 0, 1)
-             * clamp((0.55 - stress) / 0.40, 0, 1);
-  // Σ 上限 0.85：剩下的份额留给"中性的热气体"（现在的冷/热 ramp）。
-  // 不封顶的话三相一叠就把基材吃光，八个预设又退回同一种物质 —— 只是换了个颜色。
+  /* ---- 相态（P16）：三个互不共用的墨迹不变量 —— 回路 / 连续 / 覆盖 ----
+     P11.2 的三条判据有共线性（实测：盘 = 涡 = 焰 相态向量逐项相同）：
+       填满中心必须绕圈 ⇒ curv↑ ⇒ stress 封顶 ⇒ wFlu 的第二因子恒为 0
+       （九个预设只有一个漏出 0.27）；而 curv ≥ 2.6 的五个预设 stress 全为 1
+       ⇒ 晶/浆 退化成只分辨「闭不闭合」。
+     现在判据换成三个**不共用同一个读数**的量，并且归一化到 Σ = 1：
+       回路 loop —— 首尾相接、笔没有偏出去（gap / aim）
+       连续 cont —— 谱有多宽（不是单个 m）
+       覆盖 fill —— 墨迹把内部铺满了多少
+     三者互不包含：闭合的圆 loop=1 而 cont=0、fill=0；连续谱的螺旋 loop=0、cont 高；
+     实心盘 loop=0、fill=1。Σ=1 之后「中性气体」这个默认份额就消失了 ——
+     每一笔墨迹都落在某一种（或两种的混合）物质上。 */
+  const loopI = sm01((0.30 - gapMin) / 0.16) * sm01((0.42 - aim) / 0.20);
+  const openI = 1 - loopI;
+  const wCry = loopI * (0.55 + 0.45 * struct);          // 闭合 + 有结构 → 晶
+  const wPla = openI * sm01((cont - 0.15) / 0.30);      // 开放 + 连续谱 → 浆
+  const wFlu = openI * sm01((fillCov - 0.20) / 0.40);   // 开放 + 铺满   → 流
+  // 退化墨迹（开放、无谱、又不铺满，如一条直线）：三个判据都为 0 ⇒ phase=[0,0,0]，
+  // 渲染侧按「中性气体」兜底（P17 的 wn）。这不是给中性气体留份额，是零除保护。
   const phSum = wCry + wPla + wFlu;
-  const phK = phSum > 0.85 ? 0.85 / phSum : 1.0;
-  const phase = [wCry * phK, wPla * phK, wFlu * phK];
+  const phK = 1 / Math.max(1e-6, phSum);
+  const phase = [wCry * phK, wPla * phK, wFlu * phK];   // Σ = 1
 
   // ---- Bond：决定时间轴的形状（v8.4）----
   // 有键就憋住（长得慢、活得久），无键就炸开（瞬间长满、很快散）。
@@ -2967,7 +2968,7 @@ function measureInk(strokes) {
     AH, PH, bestM, bestA, specPeak, peakM, hasStruct,
     stress, struct, charge, burst, loop, dilute, bond,
     multi, c2x, c2y, s2, sep,
-    // 相态权重（晶/等离/流），Σ ≤ 0.85，余下的份额是中性热气体（着色用）
+    // 相态权重（晶/等离/流），P16 起 Σ = 1
     phase,
 
     // → 参数
