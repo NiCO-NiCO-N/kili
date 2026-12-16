@@ -2769,7 +2769,12 @@ function measureInk(strokes) {
     if (ps.length < 3) continue;
     const g = Math.hypot(ps[ps.length - 1].x - ps[0].x,
                          ps[ps.length - 1].y - ps[0].y);
-    if (g < 0.30 * rMean) loops++;
+    let len = 0;
+    for (let i = 1; i < ps.length; i++)
+      len += Math.hypot(ps[i].x - ps[i - 1].x, ps[i].y - ps[i - 1].y);
+    // 自身闭合 = 首尾间距既小于图形尺度（0.30·rMean），也小于自身笔长的一半：
+    // 短而直的开放笔 gap≈len，不能因为"短"就被读成回路（v9.1 §7.7 的「2 开」靠它）
+    if (g < 0.30 * rMean && g < 0.5 * len) loops++;
     gapMin = Math.min(gapMin, g / Math.max(1e-6, rMean));
   }
   let ax = 0, ay = 0;

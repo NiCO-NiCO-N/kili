@@ -357,12 +357,19 @@ shader 在 `q` 的墨迹平面投影取样 `trace(p)`，乘 `exp(−(q.y/厚度)
 - **生成是后期魔法（P21.2，用户纠偏）**：P21 第一版把「点火」顺手写成「生成」（所有预设都开花）——错。
   点火 = 显现（场），世界账本一行不写；生成必须由**完整法阵**（测自墨迹：回路 ≥ 2 圈、多笔 ≥ 4、有折 ≥ 3 瓣，
   `GENERATE_MIN`）**显式提交**：面板按钮 `#inkGenerate`（「以法阵施放 · 生成花」）或 `?cast=flower`。
-  `measureInk` 第 5 节数每笔首尾闭合（`g < 0.30·rMean`）→ `M.loops`；`generateCharter(M)` 列缺项；
+  `measureInk` 第 5 节数每笔首尾闭合（`g < 0.30·rMean && g < 0.5·len`——短直开笔不算回路）→ `M.loops`；`generateCharter(M)` 列缺项；
   `worldReceive` 返回 bool、拒收写 `world.last`（含「地块已被占用」）、`ignite()` 不再调它。
   实测（`tools/flower_probe.js`）：九预设只有法阵过门槛（3 回路 / 11 笔 / 8 瓣）——三瓣、椭圆 1/1；
   羽流 5 笔 0 回路；双子 2 笔 2 回路无折；环/盘/涡/焰 1 笔 0–1 回路。Core 同步：`SpellMeasure.StrokeCount /
-  ClosedLoops`、`WorldRules.CanGenerate`、`SpellWorld.Receive` 先过门槛（G11；`GoldenWorldTest` 55 条全绿，
-  整包 751 ok / 0 FAIL）。
+  ClosedLoops`、`WorldRules.CanGenerate`、`SpellWorld.Receive` 先过门槛（G11；`GoldenWorldTest` 59 条全绿，
+  整包 755 ok / 0 FAIL）。
+- **为什么是这三条（v9.1 理论，`magic_theory_v1.md §7.7` + `WORLD.md §4.4`）**：§7.5 跨过边界只带走谱 ⇒
+  谱是量出来的，量不出来的结构交不出去。三条门槛合起来 = **2 闭（界 + 内里）+ 2 开（流：进 / 出）+ 1 折（分化）**：
+  `ClosedLoops ≥ 2` ↔ 界（§7.1 闭合环成腔；两个腔才有"界里的界"）；`StrokeCount − ClosedLoops ≥ 2`（由 ≥4 与 ≥2 推出）↔ 流（§3.1 开放环流）+ 复合；
+  `Petals ≥ 3` ↔ 长（结构分化；m=0/1/2 是圆 / 平移 / 拉伸，m≥3 才有多个等价瓣）。**是提交资格的必要条件，不是生命判据**（生命仍归 §3.2 + R1–R5，`Cap > 1` 在门槛之后）。
+  可证伪（`tools/sigil_probe.js`，14 条 0 不符）：2 圈 + 3/4/5 臂 → 3/4/5 瓣；2 圈 + 2 臂（4 笔，最小）→ 4 瓣（m=2 的二次谐波）；
+  法阵旋转 / 缩放 / 手绘抖动 / 换半径比仍 8 瓣；1 圈 + 8 臂 → `closed rings`；3 圈无臂、2 圈 + 1 笔三瓣 → `needs more strokes`；4 圈圆环 → `no fold`。
+  Core `TheGateReadsStructureNotAName` 4 条（`SigilInk(rings, arms)` 参数化变体）。
 - **形态从谱来**（`tools/flower_probe.js`）：瓣数 = 角向谱 `AH[3..8]` 去底噪（8 阶中位数）后最大阶、
   `≥ 0.04` 才算「折」；实测三瓣 3（0.368）/ 椭圆 4（0.072）/ 羽流 4（0.179）/ 法阵 8（0.259）。
   `Cap=1+3·Bond`、`Size=0.30..0.50`（Bond 线性）、色相 = 相态锚（`texW` 门控）、`seed` = P20 种子。
