@@ -8,6 +8,7 @@
 // 用法：node tools/sigil_parse.js
 const fs = require('fs');
 const path = require('path');
+const ST = require('./sigil_term.js');
 
 const SRC = path.join(__dirname, '..', 'index.html');
 const s = fs.readFileSync(SRC, 'utf8');
@@ -81,21 +82,15 @@ function distToPoly(pt, poly) {
   return best;
 }
 // 渲染：单链 → Nest(k, Loop)；分叉 → Nest(Loop, child ⊗ child)
-// v9.2（P4）：围住锚点的闭合笔渲染成 Seal(...)——Seal 是 Loop 的地址修饰，不是新形状。
-function renderLoop(n) {
-  const self = n.seal ? 'Seal(Loop)' : 'Loop';
-  if (!n.children.length) return self;
-  if (n.children.length === 1) {
-    const c = renderLoop(n.children[0]);
-    if (!n.seal && c === 'Loop') return 'Nest(2, Loop)';
-    if (n.seal && c === 'Seal(Loop)') return 'Seal(Nest(2, Loop))';
-    const m = /^Nest\((\d+), Loop\)$/.exec(c);
-    if (!n.seal && m) return 'Nest(' + (Number(m[1]) + 1) + ', Loop)';
-    const ms = /^Seal\(Nest\((\d+), Loop\)\)$/.exec(c);
-    if (n.seal && ms) return 'Seal(Nest(' + (Number(ms[1]) + 1) + ', Loop))';
-    return 'Nest(' + self + ', ' + c + ')';
-  }
-  return 'Nest(' + self + ', ' + n.children.map(renderLoop).join(' ⊗ ') + ')';
+// v9.2（P4）：围住锚点的闭合笔是 Seal —— 封是某一圈的性质（v1.1：`sealed` 环），不是包装。
+// v1.1：parser 直接产出 sigil_term.js 的图式项（S），tree 只是它的 pretty-print。
+function termOfLoop(n) {
+  const ring = n.seal ? ST.sealed : ST.loop;
+  if (!n.children.length) return ring;
+  return ST.nest(ring, termOfForest(n.children));
+}
+function termOfForest(list) {
+  return list.map(termOfLoop).reduce((a, b) => ST.tensor(a, b));
 }
 
 function parseSigil(ink, M) {
@@ -151,11 +146,14 @@ function parseSigil(ink, M) {
 
   const caps = F.sigilCaps(M);
   const C = caps.C, Pp = caps.P, A = caps.A;
-  const parts = [];
-  if (roots.length) parts.push(roots.map(renderLoop).join(' ⊗ '));
-  if (ports.length) parts.push('Port' + (ports.length > 1 ? '×' + ports.length : ''));
-  let tree = parts.join(' ⊗ ') || '∅';
-  if (A >= 3) tree = 'Rep(' + A + ', ' + tree + ')';
+  // 图式项（S）：根森林 ⊗ 端口森林，A≥3 时套一层 rep 读数标注
+  let term = roots.length ? termOfForest(roots) : null;
+  if (ports.length) {
+    const pt = ST.ports(ports.length);
+    term = term ? ST.tensor(term, pt) : pt;
+  }
+  if (A >= 3 && term) term = ST.rep(A, term);
+  const tree = term ? ST.pretty(term) : '∅';
 
   // 拒收码（Core 的次序：开放笔 → 回路 → 嵌套 → 折；JS 的 missing 是清单，这里取第一项）
   let miss = '';
@@ -174,7 +172,7 @@ function parseSigil(ink, M) {
   };
 
   return {
-    tree, C, P: Pp, N, A, S, attached,
+    tree, term, C, P: Pp, N, A, S, attached,
     fillCov: M.fillCov, chir: M.chir,
     gen: caps.ok, seal, miss, traits: caps.traits, caps, lower,
   };
@@ -297,6 +295,7 @@ const cases = [
   ['边界 两并排圆+两臂（无 Nest、无 Seal）', sideBySide(), { C: 2, P: 2, N: 1, A: 4, S: 0, tree: 'Rep(4, Loop ⊗ Loop ⊗ Port×2)', gen: false, seal: false, miss: 'rings within rings' }],
 ];
 
+if (require.main === module) {
 const cols = ['case', 'tree', 'C', 'P', 'N', 'A', 'S', 'att', 'fillCov', 'flip', 'caps', 'lower', 'golden'];
 console.log(cols.join('\t'));
 let bad = 0, checked = 0;
@@ -329,3 +328,5 @@ console.log('\nparse 金标: ' + (checked - bad) + ' / ' + checked + ' ok' +
   (bad ? '（' + bad + ' 条不符）' : '') + '；' +
   '能力规则与 sigilCaps 同一段字符串（index.html）');
 process.exitCode = bad ? 1 : 0;
+}
+module.exports = { parseSigil, presets, cases, sigil, sideBySide, noFold, F, isClosed, contains };
