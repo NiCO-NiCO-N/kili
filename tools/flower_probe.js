@@ -4,7 +4,9 @@
 // P21.2 / v9.1 修正：生成是后期魔法。**不是所有预设都能开花** —— 只有「完整法阵」才能提交生成：
 //   容器（闭合笔数）  ≥ GENERATE_MIN.loops = 2 圈
 //   端口（开放笔数）  ≥ GENERATE_MIN.open  = 2（= strokeCount − loops；不是「总笔数 ≥ 4」）
+//   嵌套（包含链）    ≥ GENERATE_MIN.nest  = 2 层（v9.2 / P2.5：界里的界；两并排圆 = 1）
 //   有折              ≥ GENERATE_MIN.petals = 3 瓣（角向谱去底噪后 ≥ PetalFloor 的最大阶）
+// 封（v9.2 / P4）：S = sealCount（围住锚点的闭合笔）≥ GENERATE_MIN.seal = 1 ⇒ Alter / Move / Destroy（不授予 Generate）。
 // 其余预设世界一律拒收（castGenerate → worldReceive → false），只有场、没有花。
 const fs = require('fs');
 const path = require('path');
@@ -70,14 +72,15 @@ for (const [name, strokes] of Object.entries(P0)) {
   rows.push({
     name, petals: tr.petals, bestA: tr.bestA, cap: tr.cap, size: tr.size,
     sigma: tr.sigma, bond: tr.bond, loops: M.loops, open: M.strokeCount - M.loops,
-    strokes: M.strokeCount, C: ch.caps.C, P: ch.caps.P, A: ch.caps.A,
+    strokes: M.strokeCount, C: ch.caps.C, P: ch.caps.P, N: ch.caps.N, A: ch.caps.A, S: ch.caps.S,
+    seal: ch.caps.seal ? 'YES' : 'no',
     canGen: ch.ok ? 'YES' : 'no', miss: ch.missing.join(' / '),
     bloomAt, wiltAt: bloomAt + R.BloomSeconds,
     heat: tr.heat, col: tr.col.map(v => v.toFixed(2)).join(','), seed: tr.seed,
   });
 }
 
-const cols = ['name', 'petals', 'bestA', 'loops', 'open', 'strokes', 'C', 'P', 'A', 'canGen', 'cap', 'size',
+const cols = ['name', 'petals', 'bestA', 'loops', 'open', 'strokes', 'C', 'P', 'N', 'A', 'S', 'seal', 'canGen', 'cap', 'size',
   'sigma', 'bloomAt', 'wiltAt', 'miss'];
 console.log(cols.join('\t'));
 for (const r of rows) {

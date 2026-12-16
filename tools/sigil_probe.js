@@ -1,9 +1,10 @@
-// 生成门槛的结构性验证（v9.1 / P21.2 理论，§7.7）：门槛认的是「结构」还是「法阵这个名字」？
-// 预测（三条门槛 = 2 闭 + 2 开 + 1 折）：
+// 生成门槛的结构性验证（v9.1 / P21.2 理论，§7.7；v9.2 加第四条嵌套）：
 //   2 闭（界 + 内里：至少两条自身闭合的笔）
 //   2 开（流：进 / 出；P = StrokeCount − ClosedLoops ≥ 2 —— v9.1 起门槛直接查开放笔，不再查总笔数 ≥ 4）
+//   2 嵌套（界里的界：NestDepth ≥ 2 —— v9.2 / P2.5；两并排圆 = 1，被拒「rings within rings」）
 //   1 折（分化：角向主导阶 m ≥ 3）
-// 少任何一条 → 按对应拒收码拒收；满足三条的手绘变体（不同圈数 / 臂数 / 半径 / 旋转 / 缩放 / 抖动）→ 接收，瓣数 = 臂数。
+// 封（SealCount ≥ 1）是另一条能力（Alter / Move / Destroy），不属于生成门槛。
+// 少任何一条 → 按对应拒收码拒收；满足门槛的手绘变体（不同圈数 / 臂数 / 半径 / 旋转 / 缩放 / 抖动）→ 接收，瓣数 = 臂数。
 // 用法：node tools/sigil_probe.js
 const fs = require('fs');
 const path = require('path');
@@ -77,6 +78,18 @@ function noFold() {
     { pts: arc(0.54, 0, Math.PI) }, { pts: arc(0.54, Math.PI, 2 * Math.PI) }];
 }
 
+// 两并排圆 + 两臂（v9.2 / P2.5 边界）：C=2 / P=2 / A=4 但 NestDepth=1、SealCount=0
+// → 拒绝「界里的界」（refused: circle needs rings within rings）；树 Loop ⊗ Loop（无 Nest、无 Seal）。
+function sideBySide() {
+  const shift = (pts, dx) => pts.map(p => ({ x: p.x + dx, y: p.y }));
+  return [
+    { pts: shift(F.ringPts(0.42), -0.50) },
+    { pts: shift(F.ringPts(0.42), 0.50) },
+    { pts: line(-0.50, 0.42, -0.50, 0.80) },
+    { pts: line(0.50, 0.42, 0.50, 0.80) },
+  ];
+}
+
 // 通用法阵：rings 圈 + arms 根辐条（从最内圈到最外圈）
 // opts: radii 自定义半径表 / rot 旋转 / scale 缩放 / jit 手绘抖动 / short 辐条只伸到内圈的 short 比例
 function sigil(rings, arms, opts) {
@@ -129,9 +142,10 @@ const cases = [
   ['2圈+3臂 半径比不同 [0.85, 0.25]', sigil(2, 3, { radii: [0.85, 0.25] }), true],
   ['2圈+3臂 短臂（只伸 30%；短开笔不算回路）', sigil(2, 3, { short: 0.30 }), true],
   ['4圈圆环（有界无分化）', sigil(4, 0, { radii: [0.78, 0.54, 0.36, 0.18] }), false],
+  ['两并排圆+两臂（并排非嵌套 → rings within rings）', sideBySide(), false],
 ];
 
-const cols = ['case', 'loops', 'open', 'strokes', 'petals', 'bestA', 'canGen', 'miss', 'pred'];
+const cols = ['case', 'loops', 'open', 'strokes', 'N', 'S', 'petals', 'bestA', 'canGen', 'miss', 'pred'];
 console.log(cols.join('\t'));
 let bad = 0;
 for (const [name, ink, pred] of cases) {
@@ -140,7 +154,8 @@ for (const [name, ink, pred] of cases) {
   const ch = F.generateCharter(M);
   const open = M.strokeCount - M.loops;
   const row = {
-    case: name, loops: M.loops, open, strokes: M.strokeCount, petals: tr.petals,
+    case: name, loops: M.loops, open, strokes: M.strokeCount,
+    N: M.nestDepth || 0, S: M.sealCount || 0, petals: tr.petals,
     bestA: tr.bestA, canGen: ch.ok ? 'YES' : 'no', miss: ch.missing.join(' / ') || '—',
     pred: pred === null ? '?' : (pred ? 'YES' : 'no'),
   };

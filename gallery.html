@@ -1196,12 +1196,12 @@
     <span><b>点火只是显现</b>（场亮起来、账本一行不写），世界里默认没有花。要让世界里长出一株花，墨迹必须是一张<b>完整法阵</b>，
     再由施法者<b>显式提交一次「生成」</b>（面板按钮「以法阵施放 · 生成花」/ <code>?cast=flower</code>）。<br>
     门槛全<b>测自墨迹、不点名预设</b>（<code>generateCharter</code> / Core <code>WorldRules.CanGenerate</code>）：
-    <b>回路 ≥ 2 圈 · 开放笔 ≥ 2 · 有折 ≥ 3 瓣</b>（= 2 闭 + 2 开 + 1 折；v9.1.1 起第二条查开放笔，不查总笔数）。九预设实测（<code>tools/flower_probe.js</code>）只有<b>法阵</b>过门槛
+    <b>回路 ≥ 2 圈 · 开放笔 ≥ 2 · 嵌套 ≥ 2 层 · 有折 ≥ 3 瓣</b>（= 2 闭 + 2 开 + 1 嵌套 + 1 折；v9.1.1 起第二条查开放笔，v9.2 加第四条嵌套）。九预设实测（<code>tools/flower_probe.js</code>）只有<b>法阵</b>过门槛
     （3 回路 / 8 开放笔 / 8 瓣）；三瓣、椭圆 1 回路 0 开放笔；羽流 0 回路 5 开放笔；双子 2 回路 0 开放笔且无折；环 / 盘 / 涡 / 焰 0–1 回路、0–1 开放笔 ——
-    其余一律<b>世界拒收</b>（Core：<code>refused: circle needs more strokes / circle needs closed rings / no fold</code>；Mana3D 面板 <code>#genState</code> 显示缺项）。
+    其余一律<b>世界拒收</b>（Core：<code>refused: circle needs more strokes / circle needs closed rings / circle needs rings within rings / no fold</code>；Mana3D 面板 <code>#genState</code> 显示缺项）。
     单笔五边形有 5 瓣也过不了开放笔（0 条）：<b>有折不够，还得是法阵</b>。</span></div>
-  <div class="row"><span class="k">为什么是这三条（v9.1 理论）</span>
-    <span>§7.5 说跨过法阵边界只能带走<b>谱</b>——谱是量出来的，量不出来的结构交不出去；所以生成要用的结构必须先在法阵的几何里。三条门槛合起来 = <b>2 闭（界 + 内里）+ 2 开（流：进 / 出）+ 1 折（分化）</b>：<code>ClosedLoops ≥ 2</code> ↔ 界（闭合环成腔；两个腔才有"界里的界"）；<code>StrokeCount − ClosedLoops ≥ 2</code>（开放笔 ≥ 2；v9.1.1 已实现——<code>loops ≥ 3</code> 时总笔数 <code>≥ 4</code> 不等价，见 <code>SIGIL_LANG.md §3.4</code>）↔ 流（开放环流：摄取 / 排泄各一条）+ 复合构造；<code>Petals ≥ 3</code> ↔ 长（结构分化：m=0/1/2 是圆 / 平移 / 拉伸，m≥3 才有多个等价瓣）。<br>这是<b>提交资格的必要条件，不是生命判据</b>——生命仍归 §3.2 三条 + R1–R5（门槛之后的 <code>Cap = 1+3·Bond &gt; 1</code>）；折只证明"形"，不证明"活"。<br>可证伪（<code>tools/sigil_probe.js</code>，16 条 0 不符）：2 圈 + 3/4/5 臂 → <b>3/4/5 瓣</b>；2 圈 + 2 臂（4 笔，最小）→ 4 瓣（m=2 的二次谐波）；法阵旋转 / 缩放 / 手绘抖动 / 换半径比 → 仍 <b>8 瓣</b>；1 圈 + 8 臂 → <code>closed rings</code>；3 圈无臂、2 圈 + 1 笔三瓣、3 圈 + 1 笔闭三瓣（旧门槛会误收）→ <code>needs more strokes</code>；4 圈圆环 → <code>needs more strokes</code>（0 开放笔）；2 圈 + 2 半圆开口弧 → <code>no fold</code>。门槛认的是结构，不是「法阵」这个名字。<br>离线 parser <code>tools/sigil_parse.js</code>（26/26）把每张墨迹解析成树（如 <code>Rep(8, Nest(3, Loop) ⊗ Port×8)</code>）再查能力；边界：两并排圆 + 两臂仍被接收（树 <code>Loop ⊗ Loop</code>，无 <code>Nest</code>——C 数闭合笔、不查嵌套）。</span></div>
+  <div class="row"><span class="k">为什么是这四条（v9.1 理论 + v9.2 嵌套）</span>
+    <span>§7.5 说跨过法阵边界只能带走<b>谱</b>——谱是量出来的，量不出来的结构交不出去；所以生成要用的结构必须先在法阵的几何里。四条门槛合起来 = <b>2 闭（界 + 内里）+ 2 开（流：进 / 出）+ 1 嵌套（界里的界）+ 1 折（分化）</b>：<code>ClosedLoops ≥ 2</code> ↔ 界（闭合环成腔；两个腔才有"界里的界"）；<code>StrokeCount − ClosedLoops ≥ 2</code>（开放笔 ≥ 2；v9.1.1 已实现——<code>loops ≥ 3</code> 时总笔数 <code>≥ 4</code> 不等价，见 <code>SIGIL_LANG.md §3.4</code>）↔ 流（开放环流：摄取 / 排泄各一条）+ 复合构造；<code>NestDepth ≥ 2</code>（v9.2）↔ 界里的界（闭合笔包含链：同心 2 圈 = 2、法阵 = 3；两并排圆 = 1，只有两个腔没有内里）；<code>Petals ≥ 3</code> ↔ 长（结构分化：m=0/1/2 是圆 / 平移 / 拉伸，m≥3 才有多个等价瓣）。<br>这是<b>提交资格的必要条件，不是生命判据</b>——生命仍归 §3.2 三条 + R1–R5（门槛之后的 <code>Cap = 1+3·Bond &gt; 1</code>）；折只证明"形"，不证明"活"。<br>可证伪（<code>tools/sigil_probe.js</code>，17 条 0 不符）：2 圈 + 3/4/5 臂 → <b>3/4/5 瓣</b>；2 圈 + 2 臂（4 笔，最小）→ 4 瓣（m=2 的二次谐波）；法阵旋转 / 缩放 / 手绘抖动 / 换半径比 → 仍 <b>8 瓣</b>；1 圈 + 8 臂 → <code>closed rings</code>；3 圈无臂、2 圈 + 1 笔三瓣、3 圈 + 1 笔闭三瓣（旧门槛会误收）→ <code>needs more strokes</code>；4 圈圆环 → <code>needs more strokes</code>（0 开放笔）；2 圈 + 2 半圆开口弧 → <code>no fold</code>；两并排圆 + 两臂 → <code>rings within rings</code>（v9.2）。门槛认的是结构，不是「法阵」这个名字。<br>离线 parser <code>tools/sigil_parse.js</code>（26/26）把每张墨迹解析成树（如 <code>Rep(8, Nest(3, Loop) ⊗ Port×8)</code>）再查能力；v9.2 已修：两并排圆 + 两臂被拒收 <code>rings within rings</code>（树 <code>Rep(4, Loop ⊗ Loop ⊗ Port×2)</code>，无 <code>Nest</code>、无 <code>Seal</code>）。<br>封（<code>SealCount ≥ 1</code>，v9.2 / P4）：围住锚点的闭合笔 ⇒ 能力集合多出 <code>Alter / Move / Destroy</code>（催生 / 搬锚点 / 不可逆位）；显式 lowering：<code>Manifest</code> → FieldSpec（不写世界）、四种世界请求 → <code>WorldEvent</code>，能力规则只在 lowering 查一次（<code>SIGIL_LANG.md</code> v0.3）。</span></div>
   <div class="row"><span class="k">形态从谱来（无手填参数）</span>
     <span>瓣数 = 角向谱 <code>AH[3..8]</code> 去底噪（前 8 阶中位数）后最大的那一阶，≥ <code>PetalFloor 0.04</code> 才算「折」。<br>
     实测：三瓣 <b>3</b>（0.368）/ 椭圆 <b>4</b>（0.072）/ 羽流 <b>4</b>（0.179）/ 法阵 <b>8</b>（0.259）；环 / 盘 / 涡 / 焰 / 双子 ≤ 0.030 ⇒ 0 瓣 —— 它们连生成门槛都过不了，世界里没有花。<br>
@@ -1212,7 +1212,7 @@
     <code>tickWorld(dt)</code> 只有一个 <code>dt</code>，不读墨迹、不带施法者（G9）。<br>
     实测（<code>tools/world_probe.js</code>，显式 <code>worldReceive(M)</code>）：湿地只有法阵被接收 →
     <b>2.00 sprout → 4.37 bloom → 19.37 wilt(season)</b>，<code>Hmax 0.484</code>；干地（<code>?dry=1</code>）<b>5.00 wilt(thirst)</b>；同地第二发<b>拒收（地块已被占用）</b>；<br>
-    同一笔重画：<code>seed 0.715291</code> 两次逐位同、瓣数同为 8。</span></div>
+    同一笔重画：<code>seed 0.715291</code> 两次逐位同、瓣数同为 8。<br>封（P4，<code>?seal=</code>）：法阵 S=3 — Alter 0.6 荷 +4.8 s；Move (0.35,0) 接收 / (2,0) <code>no destination</code>；Destroy 0.6 <code>burned</code> / 0.1 <code>too weak</code>；羽流无封 <code>kind Destroy</code>；空地块 Alter <code>no target</code>。</span></div>
   <div class="row"><span class="k">是个东西，不是一张画</span>
     <span>渲染是<b>世界坐标里的 SDF 植物</b>（球面追踪 + 四面体差分法线），不是贴在屏幕上的精灵：
     换机位（<code>?yaw/pitch/dist</code>）花停在地面同一个锚点（G6）；

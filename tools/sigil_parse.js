@@ -81,30 +81,43 @@ function distToPoly(pt, poly) {
   return best;
 }
 // 渲染：单链 → Nest(k, Loop)；分叉 → Nest(Loop, child ⊗ child)
+// v9.2（P4）：围住锚点的闭合笔渲染成 Seal(...)——Seal 是 Loop 的地址修饰，不是新形状。
 function renderLoop(n) {
-  if (!n.children.length) return 'Loop';
+  const self = n.seal ? 'Seal(Loop)' : 'Loop';
+  if (!n.children.length) return self;
   if (n.children.length === 1) {
     const c = renderLoop(n.children[0]);
-    if (c === 'Loop') return 'Nest(2, Loop)';
+    if (!n.seal && c === 'Loop') return 'Nest(2, Loop)';
+    if (n.seal && c === 'Seal(Loop)') return 'Seal(Nest(2, Loop))';
     const m = /^Nest\((\d+), Loop\)$/.exec(c);
-    if (m) return 'Nest(' + (Number(m[1]) + 1) + ', Loop)';
-    return 'Nest(Loop, ' + c + ')';
+    if (!n.seal && m) return 'Nest(' + (Number(m[1]) + 1) + ', Loop)';
+    const ms = /^Seal\(Nest\((\d+), Loop\)\)$/.exec(c);
+    if (n.seal && ms) return 'Seal(Nest(' + (Number(ms[1]) + 1) + ', Loop))';
+    return 'Nest(' + self + ', ' + c + ')';
   }
-  return 'Nest(Loop, ' + n.children.map(renderLoop).join(' ⊗ ') + ')';
+  return 'Nest(' + self + ', ' + n.children.map(renderLoop).join(' ⊗ ') + ')';
 }
 
 function parseSigil(ink, M) {
   const rMean = M.rMean;
-  const loops = [], ports = [];
+  const loops = [], ports = [], all = [];
   for (const st of ink) {
     const raw = st.pts;
     if (!raw || raw.length < 2) continue;
     const ps = F.resampleStroke(raw, 0.022);
     // 退化笔（重采样后 < 2 点）：measureInk 的 strokeCount 仍数它、loops 不数它 ⇒ 记作一条 Port
     if (ps.length < 2) { ports.push({ pts: raw, degenerate: true }); continue; }
-    if (isClosed(ps, rMean)) loops.push({ pts: ps, area: polyArea(ps), children: [], parent: -1 });
+    all.push(ps);
+    if (isClosed(ps, rMean)) loops.push({ pts: ps, area: polyArea(ps), children: [], parent: -1, seal: false });
     else ports.push({ pts: ps });
   }
+  // 锚点（P4）：墨迹质心 = 施法锚点（与 measureInk 的 pre-multi 质心同一件事：
+  // 两并排圆的中点在两圆之间，不在第一簇的质心）。
+  let ax = 0, ay = 0, an = 0;
+  for (const ps of all) for (const q of ps) { ax += q.x; ay += q.y; an++; }
+  if (an) { ax /= an; ay /= an; }
+  const anchor = { x: ax, y: ay };
+  for (const l of loops) l.seal = inside(anchor, l.pts);
   // 嵌套（Nest）：B 的 ≥ 80% 点落在 A 内 ⇒ 候选父；取面积最小的候选
   for (let i = 0; i < loops.length; i++) {
     let best = -1;
@@ -117,6 +130,11 @@ function parseSigil(ink, M) {
     if (best >= 0) loops[best].children.push(loops[i]);
   }
   const roots = loops.filter(l => l.parent < 0);
+  // 嵌套深度（NestDepth）：包含链最长长度；封（SealCount）：围住锚点的闭合笔数
+  const depthOf = l => l.parent < 0 ? 1 : 1 + depthOf(loops[l.parent]);
+  let N = 0;
+  for (const l of loops) N = Math.max(N, depthOf(l));
+  const S = loops.filter(l => l.seal).length;
   // 端口附着（提案）：任一端点离某个 Loop 的采样点 < 0.10·rMean
   let attached = 0;
   if (loops.length) {
@@ -139,16 +157,26 @@ function parseSigil(ink, M) {
   let tree = parts.join(' ⊗ ') || '∅';
   if (A >= 3) tree = 'Rep(' + A + ', ' + tree + ')';
 
-  // 拒收码（Core 的次序：开放笔 → 回路 → 折；JS 的 missing 是清单，这里取第一项）
+  // 拒收码（Core 的次序：开放笔 → 回路 → 嵌套 → 折；JS 的 missing 是清单，这里取第一项）
   let miss = '';
   if (!(Pp >= F.GENERATE_MIN.open)) miss = 'more strokes';
   else if (!(C >= F.GENERATE_MIN.loops)) miss = 'closed rings';
+  else if (!(N >= F.GENERATE_MIN.nest)) miss = 'rings within rings';
   else if (!(A >= F.GENERATE_MIN.petals)) miss = 'no fold';
 
+  const seal = S >= F.GENERATE_MIN.seal;
+  const lower = {
+    manifest: 'FieldSpec',
+    generate: caps.ok
+      ? 'Life(' + A + '瓣, Cap ' + caps.traits.cap.toFixed(2) + ', Size ' + caps.traits.size.toFixed(2) + ')'
+      : null,
+    seal: seal ? ['Alter', 'Move', 'Destroy'] : [],
+  };
+
   return {
-    tree, C, P: Pp, A, attached,
+    tree, C, P: Pp, N, A, S, attached,
     fillCov: M.fillCov, chir: M.chir,
-    gen: caps.ok, miss, traits: caps.traits, caps,
+    gen: caps.ok, seal, miss, traits: caps.traits, caps, lower,
   };
 }
 
@@ -237,58 +265,62 @@ const presets = {
   '双子': F.twinPts(),
 };
 
-// [名字, 墨迹, 期望 { C, P, A, tree, gen, miss }]
+// [名字, 墨迹, 期望 { C, P, N, A, S, tree, gen, seal, miss }]
 const cases = [
-  ['环', presets['环'], { C: 1, P: 0, A: 0, tree: 'Loop', gen: false, miss: 'more strokes' }],
-  ['盘', presets['盘'], { C: 0, P: 1, A: 0, tree: 'Port', gen: false, miss: 'more strokes' }],
-  ['三瓣', presets['三瓣'], { C: 1, P: 0, A: 3, tree: 'Rep(3, Loop)', gen: false, miss: 'more strokes' }],
-  ['涡', presets['涡'], { C: 0, P: 1, A: 0, tree: 'Port', gen: false, miss: 'more strokes' }],
-  ['椭圆', presets['椭圆'], { C: 1, P: 0, A: 4, tree: 'Rep(4, Loop)', gen: false, miss: 'more strokes' }],
-  ['法阵', presets['法阵'], { C: 3, P: 8, A: 8, tree: 'Rep(8, Nest(3, Loop) ⊗ Port×8)', gen: true, miss: '' }],
-  ['羽流', presets['羽流'], { C: 0, P: 5, A: 4, tree: 'Rep(4, Port×5)', gen: false, miss: 'closed rings' }],
-  ['焰', presets['焰'], { C: 0, P: 1, A: 0, tree: 'Port', gen: false, miss: 'more strokes' }],
-  ['双子', presets['双子'], { C: 2, P: 0, A: 0, tree: 'Loop ⊗ Loop', gen: false, miss: 'more strokes' }],
+  ['环', presets['环'], { C: 1, P: 0, N: 1, A: 0, S: 1, tree: 'Seal(Loop)', gen: false, seal: true, miss: 'more strokes' }],
+  ['盘', presets['盘'], { C: 0, P: 1, N: 0, A: 0, S: 0, tree: 'Port', gen: false, seal: false, miss: 'more strokes' }],
+  ['三瓣', presets['三瓣'], { C: 1, P: 0, N: 1, A: 3, S: 1, tree: 'Rep(3, Seal(Loop))', gen: false, seal: true, miss: 'more strokes' }],
+  ['涡', presets['涡'], { C: 0, P: 1, N: 0, A: 0, S: 0, tree: 'Port', gen: false, seal: false, miss: 'more strokes' }],
+  ['椭圆', presets['椭圆'], { C: 1, P: 0, N: 1, A: 4, S: 1, tree: 'Rep(4, Seal(Loop))', gen: false, seal: true, miss: 'more strokes' }],
+  ['法阵', presets['法阵'], { C: 3, P: 8, N: 3, A: 8, S: 3, tree: 'Rep(8, Seal(Nest(3, Loop)) ⊗ Port×8)', gen: true, seal: true, miss: '' }],
+  ['羽流', presets['羽流'], { C: 0, P: 5, N: 0, A: 4, S: 0, tree: 'Rep(4, Port×5)', gen: false, seal: false, miss: 'closed rings' }],
+  ['焰', presets['焰'], { C: 0, P: 1, N: 0, A: 0, S: 0, tree: 'Port', gen: false, seal: false, miss: 'more strokes' }],
+  ['双子', presets['双子'], { C: 2, P: 0, N: 1, A: 0, S: 0, tree: 'Loop ⊗ Loop', gen: false, seal: false, miss: 'more strokes' }],
 
-  ['变体 3圈+8臂（基线）', sigil(3, 8), { C: 3, P: 8, A: 8, tree: 'Rep(8, Nest(3, Loop) ⊗ Port×8)', gen: true, miss: '' }],
-  ['变体 2圈+3臂', sigil(2, 3), { C: 2, P: 3, A: 3, tree: 'Rep(3, Nest(2, Loop) ⊗ Port×3)', gen: true, miss: '' }],
-  ['变体 2圈+4臂', sigil(2, 4), { C: 2, P: 4, A: 4, tree: 'Rep(4, Nest(2, Loop) ⊗ Port×4)', gen: true, miss: '' }],
-  ['变体 2圈+5臂', sigil(2, 5), { C: 2, P: 5, A: 5, tree: 'Rep(5, Nest(2, Loop) ⊗ Port×5)', gen: true, miss: '' }],
-  ['变体 2圈+2臂（最小 2闭+2开）', sigil(2, 2), { C: 2, P: 2, A: 4, tree: 'Rep(4, Nest(2, Loop) ⊗ Port×2)', gen: true, miss: '' }],
-  ['变体 1圈+8臂（无内里）', sigil(1, 8), { C: 1, P: 8, A: 0, tree: 'Loop ⊗ Port×8', gen: false, miss: 'closed rings' }],
-  ['变体 3圈+0臂（无流/无折）', sigil(3, 0), { C: 3, P: 0, A: 0, tree: 'Nest(3, Loop)', gen: false, miss: 'more strokes' }],
-  ['变体 2圈+1笔三瓣（形有、无开笔）', sigil(2, 0).concat([{ pts: F.starPts(0.68, 3) }]), { C: 3, P: 0, A: 3, tree: null, gen: false, miss: 'more strokes' }],
-  ['变体 3圈+1笔闭三瓣（4笔4回路0开：旧门槛误收）', sigil(3, 0).concat([{ pts: F.starPts(0.68, 3) }]), { C: 4, P: 0, A: 3, tree: null, gen: false, miss: 'more strokes' }],
-  ['变体 2圈+2半圆开口弧（2闭+2开、无折）', noFold(), { C: 2, P: 2, A: 0, tree: 'Nest(2, Loop) ⊗ Port×2', gen: false, miss: 'no fold' }],
-  ['变体 法阵 转 0.37 rad', sigil(3, 8, { rot: 0.37 }), { C: 3, P: 8, A: 8, tree: 'Rep(8, Nest(3, Loop) ⊗ Port×8)', gen: true, miss: '' }],
-  ['变体 法阵 缩 0.70', sigil(3, 8, { scale: 0.70 }), { C: 3, P: 8, A: 8, tree: 'Rep(8, Nest(3, Loop) ⊗ Port×8)', gen: true, miss: '' }],
-  ['变体 法阵 手绘抖动 0.012', sigil(3, 8, { jit: 0.012, seed: 11 }), { C: 3, P: 8, A: 8, tree: 'Rep(8, Nest(3, Loop) ⊗ Port×8)', gen: true, miss: '' }],
-  ['变体 2圈+3臂 半径比 [0.85, 0.25]', sigil(2, 3, { radii: [0.85, 0.25] }), { C: 2, P: 3, A: 3, tree: 'Rep(3, Nest(2, Loop) ⊗ Port×3)', gen: true, miss: '' }],
-  ['变体 2圈+3臂 短臂 30%', sigil(2, 3, { short: 0.30 }), { C: 2, P: 3, A: 3, tree: 'Rep(3, Nest(2, Loop) ⊗ Port×3)', gen: true, miss: '' }],
-  ['变体 4圈圆环（有界无分化）', sigil(4, 0, { radii: [0.78, 0.54, 0.36, 0.18] }), { C: 4, P: 0, A: 0, tree: 'Nest(4, Loop)', gen: false, miss: 'more strokes' }],
-  // 边界（§6.2 实测）：gate 接收，但树里没有 Nest —— C 数的是闭合笔数，不查嵌套（§8.1）
-  ['边界 两并排圆+两臂（无 Nest，门槛仍接收）', sideBySide(), { C: 2, P: 2, A: 4, tree: 'Rep(4, Loop ⊗ Loop ⊗ Port×2)', gen: true, miss: '' }],
+  ['变体 3圈+8臂（基线）', sigil(3, 8), { C: 3, P: 8, N: 3, A: 8, S: 3, tree: 'Rep(8, Seal(Nest(3, Loop)) ⊗ Port×8)', gen: true, seal: true, miss: '' }],
+  ['变体 2圈+3臂', sigil(2, 3), { C: 2, P: 3, N: 2, A: 3, S: 2, tree: 'Rep(3, Seal(Nest(2, Loop)) ⊗ Port×3)', gen: true, seal: true, miss: '' }],
+  ['变体 2圈+4臂', sigil(2, 4), { C: 2, P: 4, N: 2, A: 4, S: 2, tree: 'Rep(4, Seal(Nest(2, Loop)) ⊗ Port×4)', gen: true, seal: true, miss: '' }],
+  ['变体 2圈+5臂', sigil(2, 5), { C: 2, P: 5, N: 2, A: 5, S: 2, tree: 'Rep(5, Seal(Nest(2, Loop)) ⊗ Port×5)', gen: true, seal: true, miss: '' }],
+  ['变体 2圈+2臂（最小 2闭+2开）', sigil(2, 2), { C: 2, P: 2, N: 2, A: 4, S: 2, tree: 'Rep(4, Seal(Nest(2, Loop)) ⊗ Port×2)', gen: true, seal: true, miss: '' }],
+  ['变体 1圈+8臂（无内里）', sigil(1, 8), { C: 1, P: 8, N: 1, A: 0, S: 1, tree: 'Seal(Loop) ⊗ Port×8', gen: false, seal: true, miss: 'closed rings' }],
+  ['变体 3圈+0臂（无流/无折）', sigil(3, 0), { C: 3, P: 0, N: 3, A: 0, S: 3, tree: 'Seal(Nest(3, Loop))', gen: false, seal: true, miss: 'more strokes' }],
+  ['变体 2圈+1笔三瓣（形有、无开笔）', sigil(2, 0).concat([{ pts: F.starPts(0.68, 3) }]), { C: 3, P: 0, N: 2, A: 3, S: 3, tree: null, gen: false, seal: true, miss: 'more strokes' }],
+  ['变体 3圈+1笔闭三瓣（4笔4回路0开：旧门槛误收）', sigil(3, 0).concat([{ pts: F.starPts(0.68, 3) }]), { C: 4, P: 0, N: 3, A: 3, S: 4, tree: null, gen: false, seal: true, miss: 'more strokes' }],
+  ['变体 2圈+2半圆开口弧（2闭+2开、无折）', noFold(), { C: 2, P: 2, N: 2, A: 0, S: 2, tree: 'Seal(Nest(2, Loop)) ⊗ Port×2', gen: false, seal: true, miss: 'no fold' }],
+  ['变体 法阵 转 0.37 rad', sigil(3, 8, { rot: 0.37 }), { C: 3, P: 8, N: 3, A: 8, S: 3, tree: 'Rep(8, Seal(Nest(3, Loop)) ⊗ Port×8)', gen: true, seal: true, miss: '' }],
+  ['变体 法阵 缩 0.70', sigil(3, 8, { scale: 0.70 }), { C: 3, P: 8, N: 3, A: 8, S: 3, tree: 'Rep(8, Seal(Nest(3, Loop)) ⊗ Port×8)', gen: true, seal: true, miss: '' }],
+  ['变体 法阵 手绘抖动 0.012', sigil(3, 8, { jit: 0.012, seed: 11 }), { C: 3, P: 8, N: 3, A: 8, S: 3, tree: 'Rep(8, Seal(Nest(3, Loop)) ⊗ Port×8)', gen: true, seal: true, miss: '' }],
+  ['变体 2圈+3臂 半径比 [0.85, 0.25]', sigil(2, 3, { radii: [0.85, 0.25] }), { C: 2, P: 3, N: 2, A: 3, S: 2, tree: 'Rep(3, Seal(Nest(2, Loop)) ⊗ Port×3)', gen: true, seal: true, miss: '' }],
+  ['变体 2圈+3臂 短臂 30%', sigil(2, 3, { short: 0.30 }), { C: 2, P: 3, N: 2, A: 3, S: 2, tree: 'Rep(3, Seal(Nest(2, Loop)) ⊗ Port×3)', gen: true, seal: true, miss: '' }],
+  ['变体 4圈圆环（有界无分化）', sigil(4, 0, { radii: [0.78, 0.54, 0.36, 0.18] }), { C: 4, P: 0, N: 4, A: 0, S: 4, tree: 'Seal(Nest(4, Loop))', gen: false, seal: true, miss: 'more strokes' }],
+  // 边界（P2.5 起）：两并排圆 + 两臂 = 2 闭 + 2 开 + 4 瓣，但 N=1（无 Nest）、S=0（无 Seal）→ 生成拒收
+  ['边界 两并排圆+两臂（无 Nest、无 Seal）', sideBySide(), { C: 2, P: 2, N: 1, A: 4, S: 0, tree: 'Rep(4, Loop ⊗ Loop ⊗ Port×2)', gen: false, seal: false, miss: 'rings within rings' }],
 ];
 
-const cols = ['case', 'tree', 'C', 'P', 'A', 'att', 'fillCov', 'flip', 'caps', 'lower', 'golden'];
+const cols = ['case', 'tree', 'C', 'P', 'N', 'A', 'S', 'att', 'fillCov', 'flip', 'caps', 'lower', 'golden'];
 console.log(cols.join('\t'));
 let bad = 0, checked = 0;
 for (const [name, ink, want] of cases) {
   const M = F.measureInk(ink);
   const r = parseSigil(ink, M);
   const fails = [];
-  for (const k of ['C', 'P', 'A', 'gen', 'miss']) {
+  for (const k of ['C', 'P', 'N', 'A', 'S', 'gen', 'seal', 'miss']) {
     if (r[k] !== want[k]) fails.push(k + ' ' + r[k] + '≠' + want[k]);
   }
   if (want.tree !== null && r.tree !== want.tree) fails.push('tree ' + r.tree + '≠' + want.tree);
+  // parser 的 N / S 必须与 measureInk 的读数一致（同一把尺子）
+  if (r.N !== M.nestDepth) fails.push('N≠M.nestDepth ' + r.N + '≠' + M.nestDepth);
+  if (r.S !== M.sealCount) fails.push('S≠M.sealCount ' + r.S + '≠' + M.sealCount);
   checked++;
   if (fails.length) bad++;
-  const lower = r.gen
-    ? 'Life(' + r.A + '瓣, Cap ' + r.traits.cap.toFixed(2) + ', Size ' + r.traits.size.toFixed(2) + ')'
-    : '—';
+  const lower = 'FieldSpec' +
+    (r.lower.generate ? ' | Generate: ' + r.lower.generate : '') +
+    (r.lower.seal.length ? ' | Seal: ' + r.lower.seal.join('/') : '');
   const row = {
-    case: name, tree: r.tree, C: r.C, P: r.P, A: r.A, att: r.attached,
+    case: name, tree: r.tree, C: r.C, P: r.P, N: r.N, A: r.A, S: r.S, att: r.attached,
     fillCov: r.fillCov.toFixed(2), flip: r.chir < 0 ? '−' : '+',
-    caps: r.gen ? 'Manifest+Generate' : 'Manifest', lower,
+    caps: 'Manifest' + (r.gen ? '+Generate' : '') + (r.seal ? '+Alter+Move+Destroy' : ''),
+    lower,
     golden: fails.length ? 'FAIL ' + fails.join('; ') : 'ok',
   };
   console.log(cols.map(c => String(row[c])).join('\t'));

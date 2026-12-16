@@ -2622,6 +2622,9 @@ function measureInk(strokes) {
   let W = 0, cx = 0, cy = 0;
   for (const p of pts) { W += p.w; cx += p.w * p.x; cy += p.w * p.y; }
   cx /= W; cy /= W;
+  /* 锚点（P4）：墨迹质心 = 施法锚点（法阵画在目标周围时，目标就在图的中心）。
+     在 P14 多核搬原点**之前**记下 —— 两并排圆的中点在两圆之间，不是第一簇的质心。 */
+  const anchorX = cx, anchorY = cy;
 
   /* ---- 1b. P14 双核：2-means 判断"这笔墨迹是不是画成了两个团" ----
      种子取「离质心最远的一点」与「离它最远的一点」—— 不取随机数：
@@ -2765,6 +2768,7 @@ function measureInk(strokes) {
   // 环/三瓣/椭圆 1、开放笔 0。P21.2 的生成门槛读它（WORLD.md §4.3），
   // 不是预设名 —— 一笔画成的东西不管叫什么都不是法阵。
   let gapMin = 9, loops = 0;
+  const closedRuns = [];
   for (const ps of rs) {
     if (ps.length < 3) continue;
     const g = Math.hypot(ps[ps.length - 1].x - ps[0].x,
@@ -2774,8 +2778,54 @@ function measureInk(strokes) {
       len += Math.hypot(ps[i].x - ps[i - 1].x, ps[i].y - ps[i - 1].y);
     // 自身闭合 = 首尾间距既小于图形尺度（0.30·rMean），也小于自身笔长的一半：
     // 短而直的开放笔 gap≈len，不能因为"短"就被读成回路（v9.1 §7.7 的「2 开」靠它）
-    if (g < 0.30 * rMean && g < 0.5 * len) loops++;
+    if (g < 0.30 * rMean && g < 0.5 * len) { loops++; closedRuns.push(ps); }
     gapMin = Math.min(gapMin, g / Math.max(1e-6, rMean));
+  }
+  /* ---- 5b. 嵌套深度 + 封（P2.5 / P4，v9.2）----
+     嵌套（NestDepth）：闭合笔之间的包含链（≥80% 采样点落在对方多边形内、取面积最小的父）。
+       两并排圆 = 1（无 Nest）；同心 2 圈 = 2；法阵 3 圈 = 3。生成门槛的第四条（界里的界）。
+     封（SealCount）：围住锚点的闭合笔数。圈画在目标周围 = 封 —— Alter / Move / Destroy 的地址。
+       法阵 = 3；单圈 = 1；两并排圆 = 0（锚点在两圆之间）。
+     两个读数都是几何：不看名字、不读光、不读源。 */
+  let nestDepth = 0, sealCount = 0;
+  {
+    const inPoly = (pt, ps) => {
+      let c = false;
+      for (let i = 0, j = ps.length - 1; i < ps.length; j = i++) {
+        const a = ps[i], b = ps[j];
+        if ((a.y > pt.y) !== (b.y > pt.y) &&
+            pt.x < (b.x - a.x) * (pt.y - a.y) / (b.y - a.y) + a.x) c = !c;
+      }
+      return c;
+    };
+    const areaOf = ps => {
+      let a = 0;
+      for (let i = 0, j = ps.length - 1; i < ps.length; j = i++) a += ps[j].x * ps[i].y - ps[i].x * ps[j].y;
+      return Math.abs(a) * 0.5;
+    };
+    const m = closedRuns.length;
+    const areas = closedRuns.map(areaOf);
+    const parent = new Array(m).fill(-1);
+    for (let i = 0; i < m; i++) {
+      const q = closedRuns[i];
+      const step = Math.max(1, Math.floor(q.length / 24));
+      for (let j = 0; j < m; j++) {
+        if (i === j || areas[j] <= areas[i]) continue;
+        let hit = 0, tot = 0;
+        for (let k = 0; k < q.length; k += step) { tot++; if (inPoly(q[k], closedRuns[j])) hit++; }
+        if (tot > 0 && hit >= 0.8 * tot && (parent[i] < 0 || areas[j] < areas[parent[i]])) parent[i] = j;
+      }
+    }
+    const depth = new Array(m).fill(0);
+    const dep = i => {
+      if (depth[i]) return depth[i];
+      const d = parent[i] < 0 ? 1 : 1 + dep(parent[i]);
+      depth[i] = d;
+      return d;
+    };
+    for (let i = 0; i < m; i++) nestDepth = Math.max(nestDepth, dep(i));
+    const anchor = { x: anchorX, y: anchorY };
+    for (const ps of closedRuns) if (inPoly(anchor, ps)) sealCount++;
   }
   let ax = 0, ay = 0;
   for (const p of pts) if (p.r > 1e-6) { ax += p.w * p.dx / p.r; ay += p.w * p.dy / p.r; }
@@ -3425,7 +3475,7 @@ function measureInk(strokes) {
   const M = {
     // 读数
     strokeCount, arc, cx, cy, rMean, rStd,
-    anisoRaw, axisRaw, aim, gap: gapMin, loops, fillCov, curv, chir, closed, hollow,
+    anisoRaw, axisRaw, aim, gap: gapMin, loops, nestDepth, sealCount, fillCov, curv, chir, closed, hollow,
     AH, PH, bestM, bestA, specPeak, peakM, hasStruct,
     stress, struct, charge, burst, loop, dilute, bond,
     seed,
@@ -3603,6 +3653,9 @@ function renderInkRead(M) {
 function ignite() {
   const M = measureInk(ink.strokes);
   if (!M) return;
+  /* P3（SIGIL_LANG §4）：显式 Manifest lowering —— 点火只把谱变成场（FieldSpec），
+     不向世界写任何东西。Generate / Alter / Move / Destroy 是另一条路（lowerSigil）。 */
+  const spec = lowerManifest(M);
 
   P.shells  = M.shells;
   P.rho0    = M.rho0;
@@ -3796,17 +3849,35 @@ function updateInkButtons() {
   }
 }
 
-/* ---- P21.2：世界 · 生成（WORLD.md §4 / §4.3 / §4.4）----
+/* ---- P21.2 / P3 / P4：世界 · 请求（WORLD.md §4 / SIGIL_LANG.md §4）----
    机制分两半：
-     ① 法阵资格（测）：完整法阵 = 闭合回路 ≥ 2 圈 + 开放笔 ≥ 2 + 有折 ≥ 3 瓣（2 闭 + 2 开 + 1 折，v9.1）；
-     ② 显式请求：castGenerate() 单独向世界提交 Generate（点火只是显现）。
+     ① 法阵资格（测）：完整法阵 = 回路 ≥ 2 圈 + 开放笔 ≥ 2 + 嵌套 ≥ 2 层 + 有折 ≥ 3 瓣（2 闭 + 2 开 + 界里的界 + 1 折，v9.2）；
+        封 = 围住锚点的闭合笔 ≥ 1 ⇒ 能力集合多出 Alter / Move / Destroy（P4）；
+     ② 显式请求：castGenerate() / castSeal(kind) 单独向世界提交事件（点火只是显现）。
+   lowering 分路（lowerSigil）：Manifest = FieldSpec（场）；其余四种 = WorldEvent（写世界）。
    没有②就没有花 —— 普通法术只是场；有②但资格不够 → 世界拒收（不写账本）。
    `?flower=0` 或 `?world=0` 时整个机制隐藏 + 不生效（金标逐位回 P20）。 */
 function castGenerate() {
   if (!(P.flowerW > 0.5 && P.world > 0.5)) return false;
   const M = ink.lastMeasure;
   if (!M) return false;
-  const ok = worldReceive(M);          // 世界接收：核对资格 + 写账本（或拒收）
+  const lo = lowerSigil(M, 'Generate', { payload: 1.0, x: world.plot.x, z: world.plot.z });
+  if (!lo.ok) { world.last = { ok: false, why: lo.why }; updateGenUI(); return false; }
+  const ok = worldReceiveEvent(lo.ev);   // 世界接收：核对资格 + 写账本（或拒收）
+  updateGenUI();
+  return ok;
+}
+
+/* P4：封（Seal）—— 对已有条目的请求（Alter 催生 / Move 搬锚点 / Destroy 写不可逆位）。
+   需要墨迹里有一条围住锚点的闭合笔（S ≥ 1）；没有 → 类型错误 `kind <kind>`。
+   目的地 (destX, destZ) 是搬移的落点（世界坐标，须在地块内）；荷默认 1.0。 */
+function castSeal(kind, opts) {
+  if (!(P.flowerW > 0.5 && P.world > 0.5)) return false;
+  const M = ink.lastMeasure;
+  if (!M) return false;
+  const lo = lowerSigil(M, kind, opts || {});
+  if (!lo.ok) { world.last = { ok: false, why: lo.why }; updateGenUI(); return false; }
+  const ok = worldReceiveEvent(lo.ev);
   updateGenUI();
   return ok;
 }
@@ -4153,7 +4224,10 @@ const WRULES = {
   RecoverRate: 0.06,   // WORLD: 水足时每秒回的健康
   SoilMin: 0.25,       // WORLD: 肥沃度低于它种不住
   PetalFloor: 0.04,    // WORLD: 角向谱去底噪后 ≥ 它才算一折（m ≥ 3）
-  SizeMin: 0.30, SizeMax: 0.50   // WORLD: 成体高度（世界单位，Bond=0..1 线性）
+  SizeMin: 0.30, SizeMax: 0.50,  // WORLD: 成体高度（世界单位，Bond=0..1 线性）
+  AlterSecondsPerPayload: 8.0,   // WORLD: 催生（Alter）每 1 单位荷把植株沿自己的生长钟向前推几秒（P4）
+  PlotRadius: 0.90,              // WORLD: 地块半径（单地块 v0；Move 的目的地必须落在地块内）
+  PlotThreshold: 0.30            // WORLD: 地块材料的阈值（干草 0.30；Destroy 的荷要 ≥ 它，R6）
 };
 
 /* 有界生长（§3.3 的包络，归一到 0→1）：单调、有上界、会停。
@@ -4205,27 +4279,35 @@ function flowerTraits(M) {
   };
 }
 
-/* ---- P21.2 / v9.1：生成是后期魔法（WORLD.md §4.4 · SIGIL_LANG.md §3）----
+/* ---- P21.2 / v9.1 / v9.2：生成是后期魔法（WORLD.md §4.4 · SIGIL_LANG.md §3）----
    不是点火就长花。花是世界里的一条新生命，对应的是一张**完整法阵**。
-   能力规则 = 2 闭 + 2 开 + 1 折（三条全测自墨迹，不点名任何预设）：
+   能力规则 = 2 闭 + 2 开 + 1 折 + 界里的界（四条全测自墨迹，不点名任何预设）：
      ① 容器 C = 回路层数（闭合笔数）≥ 2（界 + 内里）
      ② 端口 P = 开放笔 = strokeCount − loops ≥ 2（流：进 / 出）
-     ③ 折   A = 角向占优阶（去底噪）≥ 3 瓣（分化）
+     ③ 嵌套 N = NestDepth ≥ 2（界里的界：圈里有圈；两并排圆 N=1 → 拒收，P2.5）
+     ④ 折   A = 角向占优阶（去底噪）≥ 3 瓣（分化）
    v9.1 修正：第二条从「总笔数 ≥ 4」改为「开放笔 ≥ 2」—— loops ≥ 3 时两者不等价
    （3 圈 + 1 笔闭三瓣 = 4 笔 4 回路 0 开放笔，旧门槛会误收；见 SIGIL_LANG §3.4）。
-   九预设里只有法阵（3 圈 + 8 辐条 = 11 笔 / 3 回路 / 8 开放笔 / 8 瓣）过门槛。 */
-const GENERATE_MIN = { loops: 2, open: 2, petals: 3 };   // WORLD:
+   v9.2（P4）：封 S = SealCount（围住锚点的闭合笔数）≥ 1 ⇒ 能力集合多出 Alter / Move / Destroy
+   （不是生成规则的一部分；见 sigilCaps.seal）。
+   九预设里只有法阵（3 圈 + 8 辐条 = 11 笔 / 3 回路 / 8 开放笔 / 8 瓣 / 嵌套 3）过生成门槛。 */
+const GENERATE_MIN = { loops: 2, open: 2, nest: 2, petals: 3, seal: 1 };   // WORLD:
 
-/* SIGIL_LANG §3：能力集合的计数 —— C = 容器（Loop）、P = 端口（Port）、A = 折（Rep）。 */
+/* SIGIL_LANG §3：能力集合的计数 —— C = 容器（Loop）、P = 端口（Port）、N = 嵌套（Nest）、
+   A = 折（Rep）、S = 封（Seal：围住锚点的闭合笔）。
+   ok = 生成资格（C/P/N/A）；seal = 封（S ≥ 1）⇒ Alter / Move / Destroy。 */
 function sigilCaps(M) {
   const tr = M ? flowerTraits(M) : null;
   const C = M ? M.loops : 0;
   const P = M ? Math.max(0, M.strokeCount - M.loops) : 0;
+  const N = M && M.nestDepth ? M.nestDepth : 0;
   const A = tr ? tr.petals : 0;
+  const S = M && M.sealCount ? M.sealCount : 0;
   return {
-    C, P, A, traits: tr,
+    C, P, N, A, S, traits: tr,
     ok: !!(M && M.closed && C >= GENERATE_MIN.loops &&
-           P >= GENERATE_MIN.open && A >= GENERATE_MIN.petals),
+           P >= GENERATE_MIN.open && N >= GENERATE_MIN.nest && A >= GENERATE_MIN.petals),
+    seal: S >= GENERATE_MIN.seal,
   };
 }
 
@@ -4238,49 +4320,130 @@ function generateCharter(M) {
     missing.push('开放笔 ' + caps.P + '/' + GENERATE_MIN.open);
   if (!(caps.A >= GENERATE_MIN.petals))
     missing.push('折 ' + caps.A + '/' + GENERATE_MIN.petals + ' 瓣');
+  // 嵌套是回路的细化（NestDepth ≤ ClosedLoops）：其余三条都齐、它单独挡住时才列出，
+  // 免得「回路 1/2 圈」旁边再重复一条「嵌套 1/2 层」。九预设的缺项清单因此不变。
+  if (missing.length === 0 && !(caps.N >= GENERATE_MIN.nest))
+    missing.push('嵌套 ' + caps.N + '/' + GENERATE_MIN.nest + ' 层');
   return { ok: missing.length === 0, missing, traits: caps.traits, caps };
 }
 
 const world = {
   clock: 0,
-  /* 地块（v0 一块地）：x/z 是世界锚点（原点 = 法术的锚点）；湿度与光走 WORLD。 */
-  plot: { x: 0, z: 0, moisture: 0.60, light: 0.60, fertility: 1.0 },
+  /* 地块（v0 一块地）：x/z 是世界锚点（原点 = 法术的锚点）；湿度与光走 WORLD。
+     r / threshold / burned 是 P4（Seal → Alter / Move / Destroy）用的地块属性（WORLD:）。 */
+  plot: { x: 0, z: 0, r: WRULES.PlotRadius, threshold: WRULES.PlotThreshold, burned: false,
+          moisture: 0.60, light: 0.60, fertility: 1.0 },
   plant: null,
-  /* 最近一次「生成」请求的接收结果（账本的一行：接受 / 拒收原因）。 */
+  /* 最近一次请求的接收结果（账本的一行：接受 / 拒收原因）。 */
   last: null
 };
 
-/* 世界接收（WORLD.md §4）：只收 {谱, 种子, 锚点} —— 而且只接受**显式的生成请求**。
-   v0 demo：同一块地换墨迹只换谱；「生成」由 castGenerate() 单独提交，点火（显现）不触发它。 */
+/* ---- SIGIL_LANG §4 / P3：Lower —— 项 → 事件（显式分路）----
+   两条路共用同一个 Measure(T)：
+     Manifest = FieldSpec（场，不写世界账本）—— lowerManifest(M)
+     Generate / Alter / Move / Destroy = WorldEvent（写世界）—— lowerSigil(M, kind, opts)
+   能力规则只在 lowering 里查一次（类型错误 = 拒收码）：
+     Generate 需 C≥2 ∧ P≥2 ∧ N≥2 ∧ A≥3；Alter / Move / Destroy 需 S≥1（封）。
+   worldReceiveEvent(ev) 是接收方（WORLD.md §4.2）：只看事件 + 账本，不再读墨迹。 */
+function lowerManifest(M) {
+  return { kind: 'Manifest', event: 'FieldSpec', spectrum: M, seed: M ? M.seed : 0 };
+}
+
+function lowerSigil(M, kind, opts) {
+  opts = opts || {};
+  const payload = opts.payload !== undefined ? opts.payload : 1.0;
+  const x = opts.x !== undefined ? opts.x : world.plot.x;
+  const z = opts.z !== undefined ? opts.z : world.plot.z;
+  if (kind === 'Manifest') return { ok: true, ev: lowerManifest(M) };
+  if (!M) return { ok: false, why: 'no spectrum' };
+  if (kind === 'Generate') {
+    const ch = generateCharter(M);
+    if (!ch.ok) return { ok: false, why: ch.missing.join('，') };
+    return {
+      ok: true, caps: ch.caps, traits: ch.traits,
+      ev: { kind: 'Generate', spectrum: M, seed: M.seed, payload, x, z }
+    };
+  }
+  if (kind === 'Alter' || kind === 'Move' || kind === 'Destroy') {
+    const caps = sigilCaps(M);
+    if (!caps.seal) return { ok: false, why: 'kind ' + kind };   // 类型错误：没有 Seal
+    return {
+      ok: true, caps,
+      ev: { kind, spectrum: M, seed: M.seed, payload, x, z,
+            destX: opts.destX !== undefined ? opts.destX : x,
+            destZ: opts.destZ !== undefined ? opts.destZ : z }
+    };
+  }
+  return { ok: false, why: 'kind ' + kind };
+}
+
+/* 世界接收（WORLD.md §4.2）：只看事件 {kind, 谱, 种子, 荷, 锚点} 与账本 —— 不读墨迹、不画结果。
+   v0 demo：一块地一株花；Generate 写生命，Alter 催生（推生长钟），Move 搬锚点，Destroy 写不可逆位。 */
+function worldReceiveEvent(ev) {
+  const M = ev.spectrum;
+  if (ev.kind === 'Generate') {
+    const ch = generateCharter(M);
+    if (!ch.ok) { world.last = { ok: false, why: ch.missing.join('，') }; return false; }
+    if (world.plot.burned) { world.last = { ok: false, why: 'burned' }; return false; }
+    if (world.plant) { world.last = { ok: false, why: '地块已被占用' }; return false; }
+    const tr = ch.traits;
+    if (!(tr.cap > 1.0)) { world.last = { ok: false, why: '无键（Cap ≤ 1）' }; return false; }
+    world.plant = {
+      traits: tr, age: 0.0, grown: 0.0, stage: 0,
+      health: 1.0, turgor: 1.0, bloomed: false, bloomAge: 0.0,
+      wilt: 0.0, wiltReason: '', canBloom: tr.petals >= 3,
+      x: world.plot.x, z: world.plot.z, burned: false
+    };
+    world.last = { ok: true, why: '', result: 'sown' };
+    /* 单帧模式：世界的钟直接拨到 ?wage=（默认 6.0 s —— 种子 2 s + 开花 2–4 s 之后）。
+       实时的钟由 tickWorld(dt) 每帧推进（frame()）。 */
+    if (STILL) {
+      if (QS.get('dry') === '1') world.plot.moisture = 0;   // 诊断：干地（G3）
+      const wg = QS.get('wage') !== null ? Math.max(0, parseFloat(QS.get('wage'))) : 6.0;
+      worldAdvanceTo(wg);
+    }
+    return true;
+  }
+  // Alter / Move / Destroy：类型规则在 lowering 里（lowerSigil），接收方再守一次门
+  if (!sigilCaps(M).seal) { world.last = { ok: false, why: 'kind ' + ev.kind }; return false; }
+  if (!(ev.payload > 0.0)) { world.last = { ok: false, why: 'no payload' }; return false; }
+  if (ev.kind === 'Alter') {
+    const p = world.plant;
+    if (!p) { world.last = { ok: false, why: 'no target' }; return false; }
+    if (p.stage === 3) { world.last = { ok: false, why: 'wilted' }; return false; }
+    p.age += WRULES.AlterSecondsPerPayload * ev.payload;   // 催生：沿自己的生长钟向前推
+    world.last = { ok: true, why: '', result: 'altered' };
+    if (STILL) tickWorld(1 / 30);                         // 让 grown / stage 立刻跟上
+    return true;
+  }
+  if (ev.kind === 'Move') {
+    const p = world.plant, pl = world.plot;
+    if (!p) { world.last = { ok: false, why: 'no target' }; return false; }
+    const dx = ev.destX - pl.x, dz = ev.destZ - pl.z;
+    if (dx * dx + dz * dz > pl.r * pl.r) { world.last = { ok: false, why: 'no destination' }; return false; }
+    if (pl.burned) { world.last = { ok: false, why: 'burned' }; return false; }
+    p.x = ev.destX; p.z = ev.destZ;
+    world.last = { ok: true, why: '', result: 'moved' };
+    return true;
+  }
+  if (ev.kind === 'Destroy') {
+    const pl = world.plot;
+    if (pl.burned) { world.last = { ok: false, why: 'burned' }; return false; }
+    if (!(ev.payload >= pl.threshold)) { world.last = { ok: false, why: 'too weak' }; return false; }
+    pl.burned = true;                                     // 不可逆位：没有清掉它的路径
+    world.last = { ok: true, why: '', result: 'destroyed' };
+    if (STILL) tickWorld(1 / 30);                         // 让 stepPlant 把花烧掉（burned）
+    return true;
+  }
+  world.last = { ok: false, why: 'kind ' + ev.kind };
+  return false;
+}
+
+/* 生成请求的便捷入口（探针 / castGenerate 用）：lower(M, 'Generate') → 世界接收。 */
 function worldReceive(M) {
-  const ch = generateCharter(M);
-  if (!ch.ok) {
-    world.last = { ok: false, why: ch.missing.join('，') };
-    return false;
-  }
-  if (world.plant) {
-    world.last = { ok: false, why: '地块已被占用' };
-    return false;
-  }
-  const tr = ch.traits;
-  if (!(tr.cap > 1.0)) {
-    world.last = { ok: false, why: '无键（Cap ≤ 1）' };
-    return false;
-  }
-  world.plant = {
-    traits: tr, age: 0.0, grown: 0.0, stage: 0,
-    health: 1.0, turgor: 1.0, bloomed: false, bloomAge: 0.0,
-    wilt: 0.0, wiltReason: '', canBloom: tr.petals >= 3
-  };
-  world.last = { ok: true, why: '' };
-  /* 单帧模式：世界的钟直接拨到 ?wage=（默认 6.0 s —— 种子 2 s + 开花 2–4 s 之后）。
-     实时的钟由 tickWorld(dt) 每帧推进（frame()）。 */
-  if (STILL) {
-    if (QS.get('dry') === '1') world.plot.moisture = 0;   // 诊断：干地（G3）
-    const wg = QS.get('wage') !== null ? Math.max(0, parseFloat(QS.get('wage'))) : 6.0;
-    worldAdvanceTo(wg);
-  }
-  return true;
+  const lo = lowerSigil(M, 'Generate', {});
+  if (!lo.ok) { world.last = { ok: false, why: lo.why }; return false; }
+  return worldReceiveEvent(lo.ev);
 }
 
 /* R1–R5 的逐帧版本（与 SpellWorld.StepPlant 同序：蒸发 → 喝/健康/膨压 → 渴死 →
@@ -4291,6 +4454,8 @@ function stepPlant(dt) {
   pl.moisture = Math.max(0.0, pl.moisture - WRULES.EvapRate * dt * pl.light);
   if (!p) return;
   p.age += dt;
+  // 地块的不可逆位（P4）：目标一烧，花跟着烧 —— 只进不退（同 SpellWorld.StepPlant 的 plot.Burned 分支）
+  if (pl.burned && !p.burned) { p.burned = true; wiltPlant('burned'); return; }
   if (p.stage === 3) { p.wilt = Math.min(1.0, p.wilt + dt / WRULES.WiltSeconds); return; }
 
   let m = pl.moisture;
@@ -4346,7 +4511,7 @@ function writePlantUniforms() {
     P.plantPetals = p.traits.petals;
     P.plantBloom = p.bloomed ? (p.stage === 2 ? Math.min(1.0, p.bloomAge / 0.45) : 1.0) : 0.0;
     P.plantWilt = p.wilt;
-    P.plantPos[0] = world.plot.x; P.plantPos[1] = P.groundY; P.plantPos[2] = world.plot.z;
+    P.plantPos[0] = p.x; P.plantPos[1] = P.groundY; P.plantPos[2] = p.z;
     P.plantCol.set(p.traits.col);
     P.plantSeed = p.traits.seed;
     const on = P.flowerW > 0.5 && P.world > 0.5;
@@ -5004,6 +5169,17 @@ if (QS.get('dry') === '1') world.plot.moisture = 0;
 // ?cast=flower —— 显式提交一次「生成」请求（WORLD.md §4.3）。点火不触发它。
 // 单帧 / 画廊图：?p=法阵&cast=flower&wage=10；资格不够的墨迹 → 世界拒收（不写账本、无花）。
 if (QS.get('cast') === 'flower') castGenerate();
+// ?seal=alter|move|destroy —— P4：对已有条目的请求（需 Seal：围住锚点的闭合笔）。
+// 与 ?cast=flower 连用：先显式生成一株花，再对同一笔墨迹发一次封请求。
+// 例：?p=法阵&cast=flower&wage=2&seal=alter&pay=0.6；?seal=move&destx=0.35；?seal=destroy&pay=0.6
+if (QS.get('seal') === 'alter' || QS.get('seal') === 'move' || QS.get('seal') === 'destroy') {
+  const kind = QS.get('seal').charAt(0).toUpperCase() + QS.get('seal').slice(1);
+  const opts = {};
+  if (QS.get('pay') !== null && !isNaN(parseFloat(QS.get('pay')))) opts.payload = parseFloat(QS.get('pay'));
+  if (QS.get('destx') !== null && !isNaN(parseFloat(QS.get('destx')))) opts.destX = parseFloat(QS.get('destx'));
+  if (QS.get('destz') !== null && !isNaN(parseFloat(QS.get('destz')))) opts.destZ = parseFloat(QS.get('destz'));
+  castSeal(kind, opts);
+}
 // ?multi=0 —— 关掉多体：即使墨迹分成两簇也只渲染一团（金标 / 对照）。
 if (QS.get('multi') !== null && !isNaN(parseFloat(QS.get('multi')))) {
   P.multiOn = parseFloat(QS.get('multi')) > 0.5 ? 1 : 0;

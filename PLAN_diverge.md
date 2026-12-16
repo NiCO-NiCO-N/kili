@@ -367,15 +367,20 @@ shader 在 `q` 的墨迹平面投影取样 `trace(p)`，乘 `exp(−(q.y/厚度)
   谱是量出来的，量不出来的结构交不出去。三条门槛合起来 = **2 闭（界 + 内里）+ 2 开（流：进 / 出）+ 1 折（分化）**：
   `ClosedLoops ≥ 2` ↔ 界（§7.1 闭合环成腔；两个腔才有"界里的界"）；`StrokeCount − ClosedLoops ≥ 2`（开放笔 ≥ 2；v9.1.1 已实现，见 `SIGIL_LANG.md §3.4`）↔ 流（§3.1 开放环流）+ 复合；
   `Petals ≥ 3` ↔ 长（结构分化；m=0/1/2 是圆 / 平移 / 拉伸，m≥3 才有多个等价瓣）。**是提交资格的必要条件，不是生命判据**（生命仍归 §3.2 + R1–R5，`Cap > 1` 在门槛之后）。
-  可证伪（`tools/sigil_probe.js`，16 条 0 不符）：2 圈 + 3/4/5 臂 → 3/4/5 瓣；2 圈 + 2 臂（4 笔，最小）→ 4 瓣（m=2 的二次谐波）；
+  （v9.2 加第四条：`NestDepth ≥ 2`（界里的界），见下方 v9.2 已落地。）
+  可证伪（`tools/sigil_probe.js`，17 条 0 不符）：2 圈 + 3/4/5 臂 → 3/4/5 瓣；2 圈 + 2 臂（4 笔，最小）→ 4 瓣（m=2 的二次谐波）；
   法阵旋转 / 缩放 / 手绘抖动 / 换半径比仍 8 瓣；1 圈 + 8 臂 → `closed rings`；3 圈无臂、2 圈 + 1 笔三瓣 → `needs more strokes`；
   4 圈圆环 → `needs more strokes`（0 开放笔）；2 圈 + 2 半圆开口弧 → `no fold`；3 圈 + 1 笔闭三瓣（4 笔 4 回路 0 开放笔，旧门槛会误收）→ `needs more strokes`。
   Core `TheGateReadsStructureNotAName` 6 条（`SigilInk(rings, arms)` 参数化变体 + 两个 v9.1.1 夹具）。
-- **语言化（`SIGIL_LANG.md`，2026-12-16）**：法阵读成图式数据流程序（解析 → 能力集合 → lowering）；三条门槛 = `C≥2 / P≥2 / A≥3`。
+- **语言化（`SIGIL_LANG.md`，2026-12-16）**：法阵读成图式数据流程序（解析 → 能力集合 → lowering）；三条门槛 = `C≥2 / P≥2 / A≥3`（v9.2 起四条，加 `N≥2`）。
   **P1/P2 已落地（v9.1.1）**：`tools/sigil_parse.js` 离线 parser（九预设 + 16 变体 **26/26**：`tree / C / P / A / caps / miss`，
   含边界「两并排圆 + 两臂」→ 接收但树无 `Nest`）；门槛第二条从总笔数 `≥ 4` 改成**开放笔** `StrokeCount − ClosedLoops ≥ 2`
   （Core `GenerateMinOpenStrokes` / JS `sigilCaps`），反例「3 圈 + 1 笔闭三瓣」按 `needs more strokes` 拒收，
   「no fold」对照换成「2 圈 + 2 半圆开口弧」。
+- **v9.2 已落地（2026-12-16：P2.5 / P3 / P4，`SIGIL_LANG.md` v0.3）**：
+  - **P2.5 嵌套门槛**：`measureInk` 5b 算 `M.nestDepth`（闭合笔包含链：≥ 80% 采样点在对方多边形内、取面积最小的父）与 `M.sealCount`（围住锚点 = 墨迹质心，P14 多核搬原点之前）；`GENERATE_MIN` 加 `nest: 2`、`seal: 1`；`sigilCaps` 返回 `C / P / N / A / S + ok + seal`；两并排圆 + 两臂（C2 P2 N1 A4 S0）→ 拒收 `rings within rings`（`sigil_parse.js` 26/26、`sigil_probe.js` 17 条 0 不符）；Core `SpellOperator.NestDepthOf / SealCountOf`、`WorldRules.GenerateMinNestDepth = 2`、`CanSeal`（G12）。
+  - **P3 lowering 显式化**：`lowerManifest(M)` → FieldSpec（`ignite()` 显式调用，不写世界）；`lowerSigil(M, kind, opts)` → `{ok, ev, caps, traits}` 或 `{ok:false, why}`（Generate 查 `generateCharter`；Alter / Move / Destroy 查 `seal`，否则 `kind X`）；`castGenerate` / `castSeal` 经 `lowerSigil` → `worldReceiveEvent(ev)`；`worldReceive(M)` 成便捷入口。Core：`SigilLower.Manifest / Allows / TryLower`（G13）。
+  - **P4 封**：`SealCount ≥ 1` ⇒ `Alter / Move / Destroy`；`world.plot` 加 `r / threshold / burned`，`world.plant` 加 `x / z / burned`；`worldReceiveEvent` 分派 Alter（`age += 8.0·payload`，有界 `wGrowth`）/ Move（目的地须在 `plot.r` 内）/ Destroy（荷 ≥ 阈值写 `plot.burned`，不可逆）；`stepPlant` 加 `plot.burned` 分支（花 `wiltPlant('burned')`）；URL `?seal=alter|move|destroy&pay=&destx=&destz=`；探针 `world_probe.js` P3/P4 段（法阵 S=3：Alter 0.6 荷 +4.8 s / Move (0.35,0) 接收、(2,0) `no destination` / Destroy 0.6 `burned`、0.1 `too weak`、羽流无封 `kind Destroy`、空地块 Alter `no target`）。Core `GoldenWorldTest` 89 条全绿 / 整包 785 ok。
 - **形态从谱来**（`tools/flower_probe.js`）：瓣数 = 角向谱 `AH[3..8]` 去底噪（8 阶中位数）后最大阶、
   `≥ 0.04` 才算「折」；实测三瓣 3（0.368）/ 椭圆 4（0.072）/ 羽流 4（0.179）/ 法阵 8（0.259）。
   `Cap=1+3·Bond`、`Size=0.30..0.50`（Bond 线性）、色相 = 相态锚（`texW` 门控）、`seed` = P20 种子。
