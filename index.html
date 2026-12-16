@@ -221,6 +221,13 @@
     color: #6f7f99; text-transform: none; margin-left: auto;
   }
   #inkState.on { color: var(--accent-warm); }
+  #genState {
+    font-size: 10px; font-weight: 400; letter-spacing: .04em;
+    color: #6f7f99; text-transform: none; margin-left: auto;
+  }
+  /* ?flower=0 / ?world=0 —— 连「生成」机制这一组 UI 一并隐藏：
+     金标对照要求整幅画面（含面板）逐位回到 P20。 */
+  body.noflower #genGroup { display: none; }
 
   /* 底部抽屉的把手与关闭键：桌面不存在，只在触屏/窄屏出现。
      外观写在这里、只把 display 交给下面两个布局块 —— 竖屏抽屉与横屏侧抽屉
@@ -363,6 +370,22 @@
       <button class="btn" data-demo="tri" title="三瓣 → m=3">三瓣</button>
       <button class="btn" data-demo="spiral" title="螺旋 → m=1 + 强扭转">螺旋</button>
       <button class="btn" data-demo="ellipse" title="椭圆 → 各向异性">椭圆</button>
+    </div>
+  </div>
+
+  <!-- P21.2：生成不是点火的附带效果 —— 它是后期魔法：先要有一张**完整法阵**
+       （测量：回路 ≥ 2 圈 · 多笔 ≥ 4 · 有折 ≥ 3 瓣），再单独提交「生成」请求。
+       普通法术只是场（显现）。?flower=0 / ?world=0 时整组隐藏（金标）。 -->
+  <div class="pgroup" id="genGroup">
+    <h2>世界 · 生成花 <span id="genState">未点火</span></h2>
+    <div class="hintline">
+      <b>生成是后期魔法</b>：点火只是<b>显现</b>（场）。要让世界里长出一株花，
+      墨迹必须先是<b>完整法阵</b> —— 回路 ≥ 2 圈、多笔 ≥ 4、有折 ≥ 3 瓣（全测自墨迹，不点名预设），
+      然后<b>单独提交「生成」请求</b>。九预设里只有法阵过门槛；其余世界一律拒收，只有场。
+    </div>
+    <div class="rowbtns" style="grid-template-columns:1fr">
+      <button class="btn" id="inkGenerate" disabled
+              title="提交生成的请求（WORLD.md §4）：需完整法阵">以法阵施放 · 生成花</button>
     </div>
   </div>
 
@@ -2738,11 +2761,15 @@ function measureInk(strokes) {
 
   // ---- 5. 闭合：端点间距为主判据，Aim 为辅助读数 ----
   // 直线过质心时 Aim 也≈0（正反抵消），所以不能只用 Aim —— 那会把直线误判成环。
-  let gapMin = 9;
+  // loops = **有几笔自己是闭合的**（回路层数）：法阵 3 圈 = 3、双子 2 圈 = 2、
+  // 环/三瓣/椭圆 1、开放笔 0。P21.2 的生成门槛读它（WORLD.md §4.3），
+  // 不是预设名 —— 一笔画成的东西不管叫什么都不是法阵。
+  let gapMin = 9, loops = 0;
   for (const ps of rs) {
     if (ps.length < 3) continue;
     const g = Math.hypot(ps[ps.length - 1].x - ps[0].x,
                          ps[ps.length - 1].y - ps[0].y);
+    if (g < 0.30 * rMean) loops++;
     gapMin = Math.min(gapMin, g / Math.max(1e-6, rMean));
   }
   let ax = 0, ay = 0;
@@ -3393,7 +3420,7 @@ function measureInk(strokes) {
   const M = {
     // 读数
     strokeCount, arc, cx, cy, rMean, rStd,
-    anisoRaw, axisRaw, aim, gap: gapMin, fillCov, curv, chir, closed, hollow,
+    anisoRaw, axisRaw, aim, gap: gapMin, loops, fillCov, curv, chir, closed, hollow,
     AH, PH, bestM, bestA, specPeak, peakM, hasStruct,
     stress, struct, charge, burst, loop, dilute, bond,
     seed,
@@ -3672,9 +3699,9 @@ function ignite() {
   // 墨迹换了 ⇒ 通量变了 ⇒ 重算曝光
   expoDirty = true;
 
-  /* P21：跨过法阵边界交给世界的只有谱 + 种子 + 锚点 —— 世界接收一次（WORLD.md §4）。
-     之后花怎么长是世界的钟（tickWorld），和 spell 的生命周期无关。 */
-  worldReceive(M);
+  /* P21.2：点火 = 显现（场），**不**向世界提交任何东西 —— 生成是独立的后期魔法，
+     由 castGenerate() 以完整法阵单独请求（WORLD.md §4.3）。所以默认没有任何花：
+     花只出现在「完整法阵 + 显式生成请求」之后，且之后由世界的钟自己走。 */
 
   // 时间轴也从这一笔墨迹长出来。σ 与 Life 都只依赖 Bond，
   // 所以"同一笔墨迹只能有一种节奏"，和"只能有一种温度"是同一条纪律。
@@ -3712,6 +3739,7 @@ function ignite() {
   st.classList.add('on');
 
   renderInkRead(M);
+  updateGenUI();
   syncUI();
   markPreset(null);
 
@@ -3760,6 +3788,47 @@ function updateInkButtons() {
   if (ink.mode && has) {
     const st = document.getElementById('inkState');
     st.textContent = '待点火';
+  }
+}
+
+/* ---- P21.2：世界 · 生成（WORLD.md §4 / §4.3 / §4.4）----
+   机制分两半：
+     ① 法阵资格（测）：完整法阵 = 闭合回路 ≥ 2 圈 + 多笔 ≥ 4 + 有折 ≥ 3 瓣；
+     ② 显式请求：castGenerate() 单独向世界提交 Generate（点火只是显现）。
+   没有②就没有花 —— 普通法术只是场；有②但资格不够 → 世界拒收（不写账本）。
+   `?flower=0` 或 `?world=0` 时整个机制隐藏 + 不生效（金标逐位回 P20）。 */
+function castGenerate() {
+  if (!(P.flowerW > 0.5 && P.world > 0.5)) return false;
+  const M = ink.lastMeasure;
+  if (!M) return false;
+  const ok = worldReceive(M);          // 世界接收：核对资格 + 写账本（或拒收）
+  updateGenUI();
+  return ok;
+}
+
+function updateGenUI() {
+  const btn = document.getElementById('inkGenerate');
+  const st = document.getElementById('genState');
+  if (!btn || !st) return;
+  if (!(P.flowerW > 0.5 && P.world > 0.5)) { btn.disabled = true; return; }
+  const p = world.plant;
+  if (p) {
+    const stage = ['种子', '芽', '开花', '谢'][p.stage] || '';
+    st.textContent = '已生成 · ' + (p.traits.petals | 0) + ' 瓣 · ' + stage;
+    btn.disabled = true;
+    return;
+  }
+  const M = ink.lastMeasure;
+  if (!M) { st.textContent = '未点火'; btn.disabled = true; return; }
+  const ch = generateCharter(M);
+  btn.disabled = !ch.ok;
+  if (!ch.ok) {
+    st.textContent = '世界拒收：缺 ' + ch.missing.join(' · ');
+  } else if (world.last && !world.last.ok) {
+    st.textContent = '世界拒收：' + world.last.why;
+    btn.disabled = true;
+  } else {
+    st.textContent = '法阵完整 · 可提交「生成」';
   }
 }
 
@@ -3966,6 +4035,7 @@ inkCanvas.addEventListener('pointercancel', inkEnd);
 
 document.getElementById('inkDraw').addEventListener('click', () => setInkMode(!ink.mode));
 document.getElementById('inkIgnite').addEventListener('click', ignite);
+document.getElementById('inkGenerate').addEventListener('click', castGenerate);
 document.getElementById('inkUndo').addEventListener('click', () => {
   ink.strokes.pop();
   ink.fired = false;
@@ -3980,6 +4050,7 @@ document.getElementById('inkClear').addEventListener('click', () => {
   document.getElementById('inkState').classList.remove('on');
   updateInkButtons();
   renderInkRead(null);
+  updateGenUI();
   drawInk();
 });
 
@@ -4129,23 +4200,59 @@ function flowerTraits(M) {
   };
 }
 
+/* ---- P21.2：生成是后期魔法（WORLD.md §4.3）----
+   不是点火就长花。花是世界里的一条新生命，对应的是一张**完整法阵**：
+     ① 回路层数 ≥ 2（环套环，闭合的回路不止一圈）
+     ② 笔数 ≥ 4（多笔组成的仪式，不是一笔成形）
+     ③ 有折 ≥ 3 瓣（谱里有真实角向结构，花才有形）
+   三条全测自墨迹（measureInk 的 loops / strokeCount / AH），不点名任何预设。
+   九预设里只有法阵（3 圈 + 8 辐条 = 11 笔，8 瓣）过门槛。 */
+const GENERATE_MIN = { loops: 2, strokes: 4, petals: 3 };   // WORLD:
+
+function generateCharter(M) {
+  const tr = M ? flowerTraits(M) : null;
+  const missing = [];
+  if (!(M && M.closed && M.loops >= GENERATE_MIN.loops))
+    missing.push('回路 ' + (M ? M.loops : 0) + '/' + GENERATE_MIN.loops + ' 圈');
+  if (!(M && M.strokeCount >= GENERATE_MIN.strokes))
+    missing.push('多笔 ' + (M ? M.strokeCount : 0) + '/' + GENERATE_MIN.strokes);
+  if (!(tr && tr.petals >= GENERATE_MIN.petals))
+    missing.push('折 ' + (tr ? tr.petals : 0) + '/' + GENERATE_MIN.petals + ' 瓣');
+  return { ok: missing.length === 0, missing, traits: tr };
+}
+
 const world = {
   clock: 0,
   /* 地块（v0 一块地）：x/z 是世界锚点（原点 = 法术的锚点）；湿度与光走 WORLD。 */
   plot: { x: 0, z: 0, moisture: 0.60, light: 0.60, fertility: 1.0 },
-  plant: null
+  plant: null,
+  /* 最近一次「生成」请求的接收结果（账本的一行：接受 / 拒收原因）。 */
+  last: null
 };
 
-/* 世界接收（WORLD.md §4）：只收 {谱, 种子, 锚点}。v0 demo：同一块地换墨迹 =
-   换一株（世界里 v0 是「已占用 → 拒收」；这里为了能切预设演示，新谱替换旧株）。 */
+/* 世界接收（WORLD.md §4）：只收 {谱, 种子, 锚点} —— 而且只接受**显式的生成请求**。
+   v0 demo：同一块地换墨迹只换谱；「生成」由 castGenerate() 单独提交，点火（显现）不触发它。 */
 function worldReceive(M) {
-  const tr = flowerTraits(M);
-  if (!(tr.cap > 1.0)) return;
+  const ch = generateCharter(M);
+  if (!ch.ok) {
+    world.last = { ok: false, why: ch.missing.join('，') };
+    return false;
+  }
+  if (world.plant) {
+    world.last = { ok: false, why: '地块已被占用' };
+    return false;
+  }
+  const tr = ch.traits;
+  if (!(tr.cap > 1.0)) {
+    world.last = { ok: false, why: '无键（Cap ≤ 1）' };
+    return false;
+  }
   world.plant = {
     traits: tr, age: 0.0, grown: 0.0, stage: 0,
     health: 1.0, turgor: 1.0, bloomed: false, bloomAge: 0.0,
     wilt: 0.0, wiltReason: '', canBloom: tr.petals >= 3
   };
+  world.last = { ok: true, why: '' };
   /* 单帧模式：世界的钟直接拨到 ?wage=（默认 6.0 s —— 种子 2 s + 开花 2–4 s 之后）。
      实时的钟由 tickWorld(dt) 每帧推进（frame()）。 */
   if (STILL) {
@@ -4153,6 +4260,7 @@ function worldReceive(M) {
     const wg = QS.get('wage') !== null ? Math.max(0, parseFloat(QS.get('wage'))) : 6.0;
     worldAdvanceTo(wg);
   }
+  return true;
 }
 
 /* R1–R5 的逐帧版本（与 SpellWorld.StepPlant 同序：蒸发 → 喝/健康/膨压 → 渴死 →
@@ -4224,6 +4332,7 @@ function writePlantUniforms() {
     const on = P.flowerW > 0.5 && P.world > 0.5;
     P.plant = (on && p.stage >= 1) ? 1.0 : 0.0;
     P.plantLight = on ? clamp(spellFade * 0.85 + spellEmber * 0.70, 0.0, 1.4) : 0.0;
+    if (world._uiStage !== p.stage) { world._uiStage = p.stage; updateGenUI(); }
   } else {
     P.plant = 0.0;
   }
@@ -4864,13 +4973,17 @@ if (QS.get('tri') !== null && !isNaN(parseFloat(QS.get('tri')))) {
 if (QS.get('world') !== null && !isNaN(parseFloat(QS.get('world')))) {
   P.world = parseFloat(QS.get('world')) > 0.5 ? 1 : 0;
 }
-// ?flower=0 —— 关掉 P21 的植物（世界里那株花），逐位回到 P20 的画面（金标）。
-// 它不是形态旋钮：有没有花由谱决定（瓣数 = 角向谱的折）。
+// ?flower=0 —— 关掉 P21 的植物与「生成」机制，逐位回到 P20 的画面（金标）。
+// 它不是形态旋钮：现在**默认就没有花**（生成是后期魔法、要显式请求）；?flower=0 连
+// 「世界 · 生成花」那一组 UI 一起隐藏，整幅画面（含面板）逐字回到 P20。
 if (QS.get('flower') !== null && !isNaN(parseFloat(QS.get('flower')))) {
   P.flowerW = parseFloat(QS.get('flower')) > 0.5 ? 1 : 0;
 }
 // ?dry=1 —— 只给诊断：把地块湿度清零（R3 缺水的蔫 / 渴死，G3）。
 if (QS.get('dry') === '1') world.plot.moisture = 0;
+// ?cast=flower —— 显式提交一次「生成」请求（WORLD.md §4.3）。点火不触发它。
+// 单帧 / 画廊图：?p=法阵&cast=flower&wage=10；资格不够的墨迹 → 世界拒收（不写账本、无花）。
+if (QS.get('cast') === 'flower') castGenerate();
 // ?multi=0 —— 关掉多体：即使墨迹分成两簇也只渲染一团（金标 / 对照）。
 if (QS.get('multi') !== null && !isNaN(parseFloat(QS.get('multi')))) {
   P.multiOn = parseFloat(QS.get('multi')) > 0.5 ? 1 : 0;
@@ -4976,6 +5089,9 @@ if (STILL) { t = parseFloat(QS.get('t') || '2.4'); P.autoRotate = false; }
 // 判据用 lastMeasure 而不是 fired：applyPreset 末尾会把 fired 清成 false
 // （墨迹已经转化完、不该再画出来），但测量结果还在。
 if (!ink.lastMeasure) renderInkRead(null);
+// P21.2：生成机制 UI（「世界 · 生成花」组）在 ?flower=0 / ?world=0 时整组隐藏 —— 金标逐位回 P20。
+document.body.classList.toggle('noflower', !(P.flowerW > 0.5 && P.world > 0.5));
+updateGenUI();
 updateInkButtons();
 resize();
 resizeInk();

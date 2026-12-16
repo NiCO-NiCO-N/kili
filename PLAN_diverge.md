@@ -349,21 +349,31 @@ shader 在 `q` 的墨迹平面投影取样 `trace(p)`，乘 `exp(−(q.y/厚度)
   （0.0004–0.0010），该特征退化成噪声，分簇只剩 hue / edge / hf 在撑。
 - 地面印子仍丢角向结构（P13 遗留）；HUD 里亮度系数仍标 `// LOOK:`。
 
-### 8.6 P21 · 世界（`WORLD.md` W5，2026-12-15）
+### 8.6 P21 / P21.2 · 世界（`WORLD.md` W5，2026-12-15 / 16）
 
 分化之后还有一层不是「另一个材质」，是**另一种存在**：场是魔法本身（源撤即灭），花是世界里
 一个会自己走钟的东西。P21 把 `WORLD.md` 的规则层搬进 Mana3D，做 `?flower=0` 金标。
 
+- **生成是后期魔法（P21.2，用户纠偏）**：P21 第一版把「点火」顺手写成「生成」（所有预设都开花）——错。
+  点火 = 显现（场），世界账本一行不写；生成必须由**完整法阵**（测自墨迹：回路 ≥ 2 圈、多笔 ≥ 4、有折 ≥ 3 瓣，
+  `GENERATE_MIN`）**显式提交**：面板按钮 `#inkGenerate`（「以法阵施放 · 生成花」）或 `?cast=flower`。
+  `measureInk` 第 5 节数每笔首尾闭合（`g < 0.30·rMean`）→ `M.loops`；`generateCharter(M)` 列缺项；
+  `worldReceive` 返回 bool、拒收写 `world.last`（含「地块已被占用」）、`ignite()` 不再调它。
+  实测（`tools/flower_probe.js`）：九预设只有法阵过门槛（3 回路 / 11 笔 / 8 瓣）——三瓣、椭圆 1/1；
+  羽流 5 笔 0 回路；双子 2 笔 2 回路无折；环/盘/涡/焰 1 笔 0–1 回路。Core 同步：`SpellMeasure.StrokeCount /
+  ClosedLoops`、`WorldRules.CanGenerate`、`SpellWorld.Receive` 先过门槛（G11；`GoldenWorldTest` 55 条全绿，
+  整包 751 ok / 0 FAIL）。
 - **形态从谱来**（`tools/flower_probe.js`）：瓣数 = 角向谱 `AH[3..8]` 去底噪（8 阶中位数）后最大阶、
-  `≥ 0.04` 才算「折」；实测三瓣 3（0.368）/ 椭圆 4（0.072）/ 羽流 4（0.179）/ 法阵 8（0.259），
-  环 / 盘 / 涡 / 焰 / 双子 ≤ 0.030 → 0 瓣只长草。`Cap=1+3·Bond`、`Size=0.30..0.50`（Bond 线性）、
-  色相 = 相态锚（`texW` 门控）、`seed` = P20 种子。
+  `≥ 0.04` 才算「折」；实测三瓣 3（0.368）/ 椭圆 4（0.072）/ 羽流 4（0.179）/ 法阵 8（0.259）。
+  `Cap=1+3·Bond`、`Size=0.30..0.50`（Bond 线性）、色相 = 相态锚（`texW` 门控）、`seed` = P20 种子。
 - **时间来自世界**（`tools/world_probe.js`）：`WRULES` + `stepPlant/tickWorld`，`tickWorld(dt)` 只有一个 `dt`。
-  湿地：三瓣 `2.00 sprout / 3.53 bloom / 18.53 wilt(season)`、椭圆 `3.10 / 18.10`、法阵 `4.37 / 19.37`、
-  羽流 `2.70 / 17.70`；无瓣的只 sprout。干地（`?dry=1`）：三瓣与环均 `5.00 wilt(thirst)`。
-  同笔重画 `seed 0.602297` 两次逐位同。
+  湿地显式生成：只有法阵被接收 → `2.00 sprout / 4.37 bloom / 19.37 wilt(season)`、`Hmax 0.484`
+  （其余八个拒收，面板 `#genState` 显示缺项）；干地（`?dry=1`）：法阵 `5.00 wilt(thirst)`；
+  同地第二发拒收（地块已被占用）；同笔重画 `seed 0.715291` 两次逐位同、8 瓣。
 - **渲染**：SDF 植物按世界坐标 `uPlantPos`（G6），球面追踪 + 四面体差分法线；`uPlantLight` 只吃
-  `spellFade/spellEmber`（源断后底亮度仍在：G1 画面半）。`?flower=0` ⇒ `uPlantW=0` 且 HUD 世界行不输出。
-- **金标**：`?flower=0` 对 P20（`_p20.html`）三瓣、环各 **0/522000、max=0，sha1 相同**。
-- 画廊图 `p21_flower.png`（行 1 三瓣 1.0/2.8/4.2/10/21 s；行 2 法阵 8 / 椭圆 4 / 羽流 4 / 环草 / 盘草）。
-- 已知：demo 用「同块地换墨迹 = 换一株」代替「已占用 → 拒收」；`uPlantLight` 是亮度代理不是光谱。
+  `spellFade/spellEmber`（源断后底亮度仍在：G1 画面半）。`?flower=0` ⇒ `uPlantW=0`、HUD 世界行不输出，
+  且 `#genGroup` 整组隐藏（`body.noflower`）。
+- **金标**：`?flower=0` 对 P20（`_p20.html`）三瓣、环各 **0/522000、max=0，sha1 相同**（P21.2 改后复测仍同）。
+- 画廊图 `p21_flower.png`（P21.2 重拍：行 1 法阵 1.0/2.8/4.6/10/21 s；行 2 普通法术 + `cast=flower` 被拒收；
+  行 3 面板「世界 · 生成花」组：可提交 / 已生成 / 世界拒收）。
+- 已知：`uPlantLight` 是亮度代理不是光谱；`?world=0` 仍守 P13 逐位不变。
