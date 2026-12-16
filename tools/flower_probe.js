@@ -1,10 +1,10 @@
 // 离线跑 flowerTraits + 生成资格（P21.2）：从 index.html 抠出测量代码 + 谱→花映射，
 // 对九个预设打一张表。与浏览器里跑的是同一段字符串（与 tools/measure_probe.js 同一套 grab）。
 //
-// P21.2 修正：生成是后期魔法。**不是所有预设都能开花** —— 只有「完整法阵」才能提交生成：
-//   回路（闭合笔数）≥ GENERATE_MIN.loops = 2 圈
-//   笔数            ≥ GENERATE_MIN.strokes = 4
-//   有折            ≥ GENERATE_MIN.petals = 3 瓣（角向谱去底噪后 ≥ PetalFloor 的最大阶）
+// P21.2 / v9.1 修正：生成是后期魔法。**不是所有预设都能开花** —— 只有「完整法阵」才能提交生成：
+//   容器（闭合笔数）  ≥ GENERATE_MIN.loops = 2 圈
+//   端口（开放笔数）  ≥ GENERATE_MIN.open  = 2（= strokeCount − loops；不是「总笔数 ≥ 4」）
+//   有折              ≥ GENERATE_MIN.petals = 3 瓣（角向谱去底噪后 ≥ PetalFloor 的最大阶）
 // 其余预设世界一律拒收（castGenerate → worldReceive → false），只有场、没有花。
 const fs = require('fs');
 const path = require('path');
@@ -39,7 +39,7 @@ function grabConst(name) {
 
 const NAMES = ['clamp', 'sm01', 'topSpec', 'cholSolve', 'resampleStroke', 'measureInk',
   'twinPts', 'ringPts', 'starPts', 'spiralPts', 'ellPts', 'discPts', 'plumePts', 'sigilPts', 'emberPts',
-  'wGrowth', 'flowerTraits', 'generateCharter'];
+  'wGrowth', 'flowerTraits', 'sigilCaps', 'generateCharter'];
 const block = NAMES.map(grab).join('\n\n') + '\n\n' + grabConst('WRULES') + '\n' + grabConst('GENERATE_MIN');
 
 const QS = { get: k => (k === 'nl' ? '5' : k === 'jit' ? '0' : null) };
@@ -69,14 +69,15 @@ for (const [name, strokes] of Object.entries(P0)) {
   const bloomAt = R.SeedSeconds + Math.log(1 / e) / tr.sigma;
   rows.push({
     name, petals: tr.petals, bestA: tr.bestA, cap: tr.cap, size: tr.size,
-    sigma: tr.sigma, bond: tr.bond, loops: M.loops, strokes: M.strokeCount,
+    sigma: tr.sigma, bond: tr.bond, loops: M.loops, open: M.strokeCount - M.loops,
+    strokes: M.strokeCount, C: ch.caps.C, P: ch.caps.P, A: ch.caps.A,
     canGen: ch.ok ? 'YES' : 'no', miss: ch.missing.join(' / '),
     bloomAt, wiltAt: bloomAt + R.BloomSeconds,
     heat: tr.heat, col: tr.col.map(v => v.toFixed(2)).join(','), seed: tr.seed,
   });
 }
 
-const cols = ['name', 'petals', 'bestA', 'loops', 'strokes', 'canGen', 'cap', 'size',
+const cols = ['name', 'petals', 'bestA', 'loops', 'open', 'strokes', 'C', 'P', 'A', 'canGen', 'cap', 'size',
   'sigma', 'bloomAt', 'wiltAt', 'miss'];
 console.log(cols.join('\t'));
 for (const r of rows) {

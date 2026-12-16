@@ -1,6 +1,6 @@
 // 离线跑 Mana3D 里的世界（P21 / P21.2）：同一段字符串抠出来。
 // P21.2：生成是后期魔法 —— worldReceive(M) 是**显式的生成请求**：
-//   只有完整法阵（回路 ≥ 2 圈 / 多笔 ≥ 4 / 有折 ≥ 3 瓣）被接收；
+//   只有完整法阵（回路 ≥ 2 圈 / 开放笔 ≥ 2 / 有折 ≥ 3 瓣）被接收；
 //   其余预设一律拒收（world.plant = null）—— 默认点火（显现）根本不调用它。
 // 对九预设逐一发一次生成请求，合格的（法阵）打「种子 → 芽 → 花 → 谢」的时间表。
 const fs = require('fs');
@@ -36,7 +36,7 @@ function grabConst(name) {
 
 const NAMES = ['clamp', 'sm01', 'topSpec', 'cholSolve', 'resampleStroke', 'measureInk',
   'twinPts', 'ringPts', 'starPts', 'spiralPts', 'ellPts', 'discPts', 'plumePts', 'sigilPts', 'emberPts',
-  'wGrowth', 'flowerTraits', 'generateCharter', 'worldReceive', 'stepPlant', 'wiltPlant',
+  'wGrowth', 'flowerTraits', 'sigilCaps', 'generateCharter', 'worldReceive', 'stepPlant', 'wiltPlant',
   'tickWorld', 'worldAdvanceTo'];
 const block = NAMES.map(grab).join('\n\n') + '\n\n' + grabConst('WRULES') + '\n' +
   grabConst('GENERATE_MIN') + '\n' + grabConst('world');

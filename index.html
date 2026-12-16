@@ -373,14 +373,14 @@
     </div>
   </div>
 
-  <!-- P21.2：生成不是点火的附带效果 —— 它是后期魔法：先要有一张**完整法阵**
-       （测量：回路 ≥ 2 圈 · 多笔 ≥ 4 · 有折 ≥ 3 瓣），再单独提交「生成」请求。
+  <!-- P21.2 / v9.1：生成不是点火的附带效果 —— 它是后期魔法：先要有一张**完整法阵**
+       （测量：回路 ≥ 2 圈 · 开放笔 ≥ 2 · 有折 ≥ 3 瓣 = 2 闭 + 2 开 + 1 折），再单独提交「生成」请求。
        普通法术只是场（显现）。?flower=0 / ?world=0 时整组隐藏（金标）。 -->
   <div class="pgroup" id="genGroup">
     <h2>世界 · 生成花 <span id="genState">未点火</span></h2>
     <div class="hintline">
       <b>生成是后期魔法</b>：点火只是<b>显现</b>（场）。要让世界里长出一株花，
-      墨迹必须先是<b>完整法阵</b> —— 回路 ≥ 2 圈、多笔 ≥ 4、有折 ≥ 3 瓣（全测自墨迹，不点名预设），
+      墨迹必须先是<b>完整法阵</b> —— 回路 ≥ 2 圈、开放笔 ≥ 2（多笔里至少两条不闭合的通道）、有折 ≥ 3 瓣（全测自墨迹，不点名预设），
       然后<b>单独提交「生成」请求</b>。九预设里只有法阵过门槛；其余世界一律拒收，只有场。
     </div>
     <div class="rowbtns" style="grid-template-columns:1fr">
@@ -3798,7 +3798,7 @@ function updateInkButtons() {
 
 /* ---- P21.2：世界 · 生成（WORLD.md §4 / §4.3 / §4.4）----
    机制分两半：
-     ① 法阵资格（测）：完整法阵 = 闭合回路 ≥ 2 圈 + 多笔 ≥ 4 + 有折 ≥ 3 瓣；
+     ① 法阵资格（测）：完整法阵 = 闭合回路 ≥ 2 圈 + 开放笔 ≥ 2 + 有折 ≥ 3 瓣（2 闭 + 2 开 + 1 折，v9.1）；
      ② 显式请求：castGenerate() 单独向世界提交 Generate（点火只是显现）。
    没有②就没有花 —— 普通法术只是场；有②但资格不够 → 世界拒收（不写账本）。
    `?flower=0` 或 `?world=0` 时整个机制隐藏 + 不生效（金标逐位回 P20）。 */
@@ -4205,25 +4205,40 @@ function flowerTraits(M) {
   };
 }
 
-/* ---- P21.2：生成是后期魔法（WORLD.md §4.3）----
-   不是点火就长花。花是世界里的一条新生命，对应的是一张**完整法阵**：
-     ① 回路层数 ≥ 2（环套环，闭合的回路不止一圈）
-     ② 笔数 ≥ 4（多笔组成的仪式，不是一笔成形）
-     ③ 有折 ≥ 3 瓣（谱里有真实角向结构，花才有形）
-   三条全测自墨迹（measureInk 的 loops / strokeCount / AH），不点名任何预设。
-   九预设里只有法阵（3 圈 + 8 辐条 = 11 笔，8 瓣）过门槛。 */
-const GENERATE_MIN = { loops: 2, strokes: 4, petals: 3 };   // WORLD:
+/* ---- P21.2 / v9.1：生成是后期魔法（WORLD.md §4.4 · SIGIL_LANG.md §3）----
+   不是点火就长花。花是世界里的一条新生命，对应的是一张**完整法阵**。
+   能力规则 = 2 闭 + 2 开 + 1 折（三条全测自墨迹，不点名任何预设）：
+     ① 容器 C = 回路层数（闭合笔数）≥ 2（界 + 内里）
+     ② 端口 P = 开放笔 = strokeCount − loops ≥ 2（流：进 / 出）
+     ③ 折   A = 角向占优阶（去底噪）≥ 3 瓣（分化）
+   v9.1 修正：第二条从「总笔数 ≥ 4」改为「开放笔 ≥ 2」—— loops ≥ 3 时两者不等价
+   （3 圈 + 1 笔闭三瓣 = 4 笔 4 回路 0 开放笔，旧门槛会误收；见 SIGIL_LANG §3.4）。
+   九预设里只有法阵（3 圈 + 8 辐条 = 11 笔 / 3 回路 / 8 开放笔 / 8 瓣）过门槛。 */
+const GENERATE_MIN = { loops: 2, open: 2, petals: 3 };   // WORLD:
+
+/* SIGIL_LANG §3：能力集合的计数 —— C = 容器（Loop）、P = 端口（Port）、A = 折（Rep）。 */
+function sigilCaps(M) {
+  const tr = M ? flowerTraits(M) : null;
+  const C = M ? M.loops : 0;
+  const P = M ? Math.max(0, M.strokeCount - M.loops) : 0;
+  const A = tr ? tr.petals : 0;
+  return {
+    C, P, A, traits: tr,
+    ok: !!(M && M.closed && C >= GENERATE_MIN.loops &&
+           P >= GENERATE_MIN.open && A >= GENERATE_MIN.petals),
+  };
+}
 
 function generateCharter(M) {
-  const tr = M ? flowerTraits(M) : null;
+  const caps = sigilCaps(M);
   const missing = [];
-  if (!(M && M.closed && M.loops >= GENERATE_MIN.loops))
-    missing.push('回路 ' + (M ? M.loops : 0) + '/' + GENERATE_MIN.loops + ' 圈');
-  if (!(M && M.strokeCount >= GENERATE_MIN.strokes))
-    missing.push('多笔 ' + (M ? M.strokeCount : 0) + '/' + GENERATE_MIN.strokes);
-  if (!(tr && tr.petals >= GENERATE_MIN.petals))
-    missing.push('折 ' + (tr ? tr.petals : 0) + '/' + GENERATE_MIN.petals + ' 瓣');
-  return { ok: missing.length === 0, missing, traits: tr };
+  if (!(M && M.closed && caps.C >= GENERATE_MIN.loops))
+    missing.push('回路 ' + caps.C + '/' + GENERATE_MIN.loops + ' 圈');
+  if (!(caps.P >= GENERATE_MIN.open))
+    missing.push('开放笔 ' + caps.P + '/' + GENERATE_MIN.open);
+  if (!(caps.A >= GENERATE_MIN.petals))
+    missing.push('折 ' + caps.A + '/' + GENERATE_MIN.petals + ' 瓣');
+  return { ok: missing.length === 0, missing, traits: caps.traits, caps };
 }
 
 const world = {
