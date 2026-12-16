@@ -365,11 +365,12 @@ shader 在 `q` 的墨迹平面投影取样 `trace(p)`，乘 `exp(−(q.y/厚度)
   整包 755 ok / 0 FAIL）。
 - **为什么是这三条（v9.1 理论，`magic_theory_v1.md §7.7` + `WORLD.md §4.4`）**：§7.5 跨过边界只带走谱 ⇒
   谱是量出来的，量不出来的结构交不出去。三条门槛合起来 = **2 闭（界 + 内里）+ 2 开（流：进 / 出）+ 1 折（分化）**：
-  `ClosedLoops ≥ 2` ↔ 界（§7.1 闭合环成腔；两个腔才有"界里的界"）；`StrokeCount − ClosedLoops ≥ 2`（由 ≥4 与 ≥2 推出）↔ 流（§3.1 开放环流）+ 复合；
+  `ClosedLoops ≥ 2` ↔ 界（§7.1 闭合环成腔；两个腔才有"界里的界"）；`StrokeCount − ClosedLoops ≥ 2`（开放笔 ≥ 2；现实现只查总笔数 ≥4，loops>2 时不等价，须修，见 `SIGIL_LANG.md §3.4`）↔ 流（§3.1 开放环流）+ 复合；
   `Petals ≥ 3` ↔ 长（结构分化；m=0/1/2 是圆 / 平移 / 拉伸，m≥3 才有多个等价瓣）。**是提交资格的必要条件，不是生命判据**（生命仍归 §3.2 + R1–R5，`Cap > 1` 在门槛之后）。
   可证伪（`tools/sigil_probe.js`，14 条 0 不符）：2 圈 + 3/4/5 臂 → 3/4/5 瓣；2 圈 + 2 臂（4 笔，最小）→ 4 瓣（m=2 的二次谐波）；
-  法阵旋转 / 缩放 / 手绘抖动 / 换半径比仍 8 瓣；1 圈 + 8 臂 → `closed rings`；3 圈无臂、2 圈 + 1 笔三瓣 → `needs more strokes`；4 圈圆环 → `no fold`。
+  法阵旋转 / 缩放 / 手绘抖动 / 换半径比仍 8 瓣；1 圈 + 8 臂 → `closed rings`；3 圈无臂、2 圈 + 1 笔三瓣 → `needs more strokes`；4 圈圆环 → 现 `no fold`（修正后先 `needs more strokes`）。
   Core `TheGateReadsStructureNotAName` 4 条（`SigilInk(rings, arms)` 参数化变体）。
+- **语言化（`SIGIL_LANG.md`，2026-12-16）**：法阵读成图式数据流程序（解析 → 能力集合 → lowering）；三条门槛 = `C≥2 / P≥2 / A≥3`；发现现实现 `StrokeCount ≥ 4` 不等价于开放笔 ≥ 2（§3.4，先修）。
 - **形态从谱来**（`tools/flower_probe.js`）：瓣数 = 角向谱 `AH[3..8]` 去底噪（8 阶中位数）后最大阶、
   `≥ 0.04` 才算「折」；实测三瓣 3（0.368）/ 椭圆 4（0.072）/ 羽流 4（0.179）/ 法阵 8（0.259）。
   `Cap=1+3·Bond`、`Size=0.30..0.50`（Bond 线性）、色相 = 相态锚（`texW` 门控）、`seed` = P20 种子。
