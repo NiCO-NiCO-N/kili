@@ -1228,40 +1228,6 @@
 </div>
 
 <div class="note">
-  <div class="row"><span class="k">为什么不是「又一个材质」</span>
-    <span>前面二十期做的都是<b>场</b>：源在就亮，源撤就灭。花不是 —— 它在世界里有一个锚点、
-    一口自己的钟；魔法只在种下去那一刻交一次谱（<code>WORLD.md</code> §4–§7）。
-    <b>源断不塌</b>的那一帧，是这期唯一要证的事。</span></div>
-  <div class="row"><span class="k">形态从谱来（无手填参数）</span>
-    <span>瓣数 = 角向谱 <code>AH[3..8]</code> 去底噪（前 8 阶中位数）后最大的那一阶，≥ <code>PetalFloor 0.04</code> 才算「折」。<br>
-    实测（<code>tools/flower_probe.js</code>）：三瓣 <b>3</b>（0.368）/ 椭圆 <b>4</b>（0.072）/ 羽流 <b>4</b>（0.179）/ 法阵 <b>8</b>（0.259）；
-    环 / 盘 / 涡 / 焰 / 双子 ≤ 0.030 ⇒ <b>0 瓣，只长草</b>。九种形状只有四种有「折」。<br>
-    <code>Cap = 1+3·Bond</code>、<code>Size = 0.30..0.50</code>（Bond 线性）、色相 = P18 相态锚、<code>seed</code> = P20 种子。</span></div>
-  <div class="row"><span class="k">时间来自世界自己的钟</span>
-    <span><code>WRULES</code> + <code>stepPlant / tickWorld(dt)</code>，与 <code>WorldLife.cs</code> 同形：
-    种子 2 s → <code>wGrowth(t,σ,Cap)</code> 有界生长 → <code>0.90</code> 开花 → 花开 15 s → 谢（枯株不删）。
-    <code>tickWorld(dt)</code> 只有一个 <code>dt</code>，不读墨迹、不带施法者（G9）。<br>
-    实测（<code>tools/world_probe.js</code>）：湿地三瓣 <b>2.00 sprout → 3.53 bloom → 18.53 wilt(season)</b>、
-    椭圆 3.10 / 18.10、法阵 4.37 / 19.37、羽流 2.70 / 17.70；干地（<code>?dry=1</code>）三瓣与环均 <b>5.00 wilt(thirst)</b>。<br>
-    同一笔重画：<code>seed 0.602297</code> 两次逐位同、瓣数同为 3。</span></div>
-  <div class="row"><span class="k">是个东西，不是一张画</span>
-    <span>渲染是<b>世界坐标里的 SDF 植物</b>（球面追踪 + 四面体差分法线），不是贴在屏幕上的精灵：
-    换机位（<code>?yaw/pitch/dist</code>）花停在地面同一个锚点（G6）；
-    落在「地面之后、尘埃之前」同一层，吃地面曝光 <code>eG</code> 与体积遮挡 <code>trans</code>。<br>
-    <code>uPlantLight = clamp(spellFade·0.85 + spellEmber·0.70, 0, 1.4)</code>：
-    源断后照它的光 = 0，但花仍有底亮度 <code>0.20 + nl + rim</code> —— <b>不塌的是它自己</b>（G1 画面半）。</span></div>
-  <div class="row"><span class="k">金标</span>
-    <span><code>?flower=0</code> ⇒ <code>uPlantW = 0</code> 整段不进、HUD 世界行不输出；
-    对 P20（<code>_p20.html</code>）三瓣、环各 <b>0/522000、max=0，sha1 相同</b>（G10）。
-    <code>?world=0</code> 仍守 P13 的逐位不变。</span></div>
-  <img src="p21_flower.png" alt="P21：上排三瓣的五个时刻（1.0 种子 / 2.8 芽 / 4.2 初开 / 10 盛开 / 21 谢）；下排法阵 8 瓣 / 椭圆 4 瓣 / 羽流 4 瓣 / 环只长草 / 盘只长草"
-       style="max-width:100%;margin:14px auto 6px;display:block">
-  <div class="row"><span class="k">已知边界</span>
-    <span>demo 用「同块地换墨迹 = 换一株」代替 Core 的「已占用 → 拒收」（只为能切预设演示）；
-    <code>uPlantLight</code> 只是场照在花上的亮度代理，不是光谱；花期与开花时刻由 <code>WORLD:</code> 常量与 σ 决定，不读墨迹。</span></div>
-</div>
-
-<div class="note">
   <div class="row"><span class="k">测什么</span>
     <span>笔数 → 壳数 · 质心 → 原点 · rMean → 半径 · rStd → 壳间距/颗粒 · 协方差 → 各向异性 + 主轴 ·
     A<sub>m</sub>/P<sub>m</sub>（m=1…16）→ <b>整条角向谱</b>（16 阶全部进 shader）· 闭合 → 压扁 + 可挖洞 · 中心覆盖 → Fill ·
