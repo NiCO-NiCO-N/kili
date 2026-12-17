@@ -1,17 +1,20 @@
-// SIGIL_CORE.md v1.6 参考实现：图式项 → 值 → 参数（测量读数）→ 协议 / 相态 → 事件 → 世界
+// SIGIL_CORE.md v1.7 参考实现：图式项 → 值 → 参数（测量读数）→ 协议 / 相态 → 事件 → 世界
 //
-// 三层语法（v1.1 的对应原则；v1.6 逻辑进图式层）：
+// 三层语法（v1.1 的对应原则；v1.6 逻辑进图式层；v1.7 程序层补全控制流）：
 //   图式项 S（可画，唯一对应墨迹；构造子见 sigil_term.js）：
 //     ○ loop | ◎ sealed | — port | S ⊗ S | nest(ring, S) | rep(m, S)
 //     | not(A) 划（一条穿圈的开放笔）| and(A, B) 交（两圈区域交叠）| or(A, B) 触（两圈边界相接）
 //     墨迹上没有变量、没有 λ、没有「封包装」；封是某一圈的性质（围住锚点）。
 //   程序项 P（施法层，不可画；是施法者的动作，不在墨迹上）：
 //     x | λx. P | P P | let x = P in P | if Q then P else P | f(P,…,P) | 字面量；图式项 S 是 P 的子集。
+//     v1.7 补上控制流：for i in lo..hi do P（有界，≤64 步）| seq(P, P) | 算术 + - * / | count(x, dial)。
 //   逻辑 Q（程序层的条件）：holds(x, 公式) | Q ∧ Q | Q ∨ Q | ¬Q —— 公式写在读数上。
 //   v1.6：图式项 S 本身也能当公式读（satTerm）：原子 = 任意图 P，v ⊒ prof(P)（五个拓扑读数逐项 ≥）；
 //     not/and/or 就是 ¬ ∧ ∨。所以 holds(x, Seal(Loop)) 与 holds(x, atom('seal','>=',1/3) ∧ …) 是同一件事；
 //     协议（guardProto）也接受图式项 —— 划 / 交 / 触 画在墨迹上，就是在写条件。
-// 值：sigil（图式项 + 读数 + 参数）/ field / event / closure；带墨迹测量的值还带 M（Measure）
+//   v1.7：if 在程序层（分支是时间，不是结构）；for 的次数可以来自法阵（count(v,'fold') = 瓣数 A）——
+//     条件是划/交/触，次数是 rep 的 m；分支与迭代本身不上墨迹。
+// 值：sigil（图式项 + 读数 + 参数）/ field / event / batch（事件批，run 按序交世界）/ closure；带墨迹测量的值还带 M（Measure）
 // 参数（dials）：26 维，全是测量 M 的纯函数 —— 拓扑 5（rings/flow/depth/fold/seal，法阵 = 满刻度）
 //   + 相态 5（heat/bond/crystal/plasma/fluid）+ 形态 16（fill/bend/spin/stretch/spread/drift + h1..h8 + cont + seed）；
 //   没有 M 时只有拓扑 5 维（readParams 在 index.html）。
@@ -28,6 +31,7 @@
 //       ④ 组合子定律（含 S 可 > N） ⑤ 协议守卫（公式） ⑥ 世界规则 ⑦ 程序层抽象
 //       ⑧ 参数：dials(prof, M) / phaseOf / temperState / temper（无测量 → no measure） ⑨ 逻辑语句：sat / guardFormula / if
 //       ⑩ 逻辑拓扑：图式项当公式（satTerm / guardTerm；划 ¬ 交 ∧ 触 ∨）
+//       ⑪ 控制流：for（有界）/ seq / 算术 / count（次数读自法阵）→ 事件批按序交世界
 // 用法：node tools/sigil_core.js
 'use strict';
 const { parseSigil, cases, F } = require('./sigil_parse.js');
@@ -46,6 +50,11 @@ const P = {
   if: (cond, a, b) => ({ op: 'if', cond, a, b }),
   call: (name, ...args) => ({ op: 'call', name, args }),
   lit: v => ({ op: 'lit', v }),
+  // v1.7 控制流与算术（仍然有界、总函数）
+  for: (x, lo, hi, body) => ({ op: 'for', x, lo, hi, body }),   // for i in lo..hi do body
+  seq: (a, b) => ({ op: 'seq', a, b }),                         // 先 a 后 b（事件按序交世界）
+  bin: (f, a, b) => ({ op: 'bin', f, a, b }),                   // + - * /
+  count: (x, dial) => ({ op: 'count', x, dial }),               // 读数还原成整数（瓣 / 圈 / 臂 / 层 / 封）
 };
 
 // 逻辑语句（程序层的条件）：对绑定在环境里的图式值断言一条公式（公式写在读数上）
@@ -70,6 +79,16 @@ function holds(q, env) {
 }
 
 // ---------------------------------------------------------------- 求值（纯）
+const MAX_ITER = 64;   // 有界迭代的燃料：总函数，不会转死
+function asNum(v, t) {
+  if (typeof v !== 'number' || !isFinite(v)) throw new Refused('not a number', t);
+  return v;
+}
+// 把一步的值收进事件批：事件 → 追加；批 → 摊平；其余忽略
+function collect(v, items) {
+  if (v && v.shape === 'event') items.push(v);
+  else if (v && v.shape === 'batch') items.push.apply(items, v.items);
+}
 function ev(t, env) {
   env = env || {};
   if (ST.isSigil(t)) return evalSigil(t);
@@ -97,6 +116,47 @@ function ev(t, env) {
       return f.apply(null, t.args.map(a => ev(a, env)));
     }
     case 'lit': return t.v;
+    // v1.7：有界迭代。lo / hi 求值成数，整数化（lo 向上、hi 向下）；上界来自读数时用 count。
+    // 体是事件 → 收成批（run 按序交世界）；否则返回最后一步的值；0 次 → null。
+    case 'for': {
+      const lo = Math.ceil(asNum(ev(t.lo, env), t)), hi = Math.floor(asNum(ev(t.hi, env), t));
+      if (hi - lo + 1 > MAX_ITER) throw new Refused('too many iterations', t);
+      const items = []; let last = null;
+      for (let i = lo; i <= hi; i++) {
+        const v = ev(t.body, Object.assign({}, env, { [t.x]: i }));
+        collect(v, items); last = v;
+      }
+      return items.length ? { shape: 'batch', items } : last;
+    }
+    // v1.7：顺序。a 先、b 后；两者的事件收成批（按序），否则返回 b 的值。
+    case 'seq': {
+      const items = [];
+      const a = ev(t.a, env), b = ev(t.b, env);
+      collect(a, items); collect(b, items);
+      return items.length ? { shape: 'batch', items } : b;
+    }
+    // v1.7：算术（只对数字；除零拒收）
+    case 'bin': {
+      const a = asNum(ev(t.a, env), t), b = asNum(ev(t.b, env), t);
+      switch (t.f) {
+        case '+': return a + b;
+        case '-': return a - b;
+        case '*': return a * b;
+        case '/':
+          if (b === 0) throw new Refused('division by zero', t);
+          return a / b;
+        default: throw new Error('bad op: ' + t.f);
+      }
+    }
+    // v1.7：读数 → 整数。count(v, 'fold') = A（瓣数）、'rings' = C、'flow' = P、'depth' = N、'seal' = S。
+    // 这是 for 的上界来源：次数是法阵自己的读数，不是施法者写的字面量。
+    case 'count': {
+      const v = env[t.x];
+      if (!v || v.shape !== 'sigil') throw new Refused('not a diagram', t);
+      if (!Object.prototype.hasOwnProperty.call(FULL, t.dial)) throw new Refused('no such count: ' + t.dial, t);
+      const d = v.dials || dials(v.prof);
+      return Math.round(d[t.dial] * FULL[t.dial]);
+    }
     default: throw new Error('bad term: ' + t.op);
   }
 }
@@ -428,10 +488,11 @@ class World {
     }
   }
 }
-// 跑一个值：一个程序项 = 一个值；事件交给世界，场不写账本
+// 跑一个值：一个程序项 = 一个值；事件交给世界（按序），批 = 多个事件依次交；场不写账本
 function run(v, W) {
   if (!v) return [];
   if (v.shape === 'event') return [W.receive(v)];
+  if (v.shape === 'batch') return v.items.map(e => W.receive(e));
   return [];
 }
 
@@ -788,6 +849,81 @@ console.log('== I. 逻辑拓扑：图式项本身是公式（划 ¬ / 交 ∧ / 
     ST.pretty(inkVal('划').term) === 'Not(Seal(Loop))' &&
     ST.pretty(inkVal('交').term) === 'And(Seal(Loop), Seal(Loop))' &&
     ST.pretty(inkVal('触').term) === 'Or(Seal(Loop), Loop)');
+}
+
+console.log('== J. 程序层补全：if 已有 / for（有界）/ seq / 算术 / count（次数读自法阵）==');
+{
+  const withV = (v, body) => ev(P.let('v', P.lit(v), body));
+  const cnt = (v, dial) => withV(v, P.count('v', dial));
+  // —— count：读数 → 整数（瓣 / 圈 / 臂 / 层 / 封）——
+  check('count(v, dial) 还原整数：三瓣 fold=3；法阵 rings=3 flow=8 depth=3 fold=8 seal=3；羽流 flow=5；环 fold=0',
+    cnt(E('三瓣'), 'fold') === 3 && cnt(E('法阵'), 'rings') === 3 && cnt(E('法阵'), 'flow') === 8 &&
+    cnt(E('法阵'), 'depth') === 3 && cnt(E('法阵'), 'fold') === 8 && cnt(E('法阵'), 'seal') === 3 &&
+    cnt(E('羽流'), 'flow') === 5 && cnt(E('环'), 'fold') === 0);
+  check('count 的拒收：不存在的读数 → no such count: nope；不是图 → not a diagram',
+    refuseOf(() => withV(E('环'), P.count('v', 'nope'))) === 'no such count: nope' &&
+    refuseOf(() => withV(P.lit(3), P.count('v', 'fold'))) === 'not a diagram');
+  // —— 算术 ——
+  check('算术：1 + 2*3 = 7；8 / 2 = 4；8 / 0 → division by zero；1 + "x" → not a number',
+    ev(P.bin('+', P.lit(1), P.bin('*', P.lit(2), P.lit(3)))) === 7 &&
+    ev(P.bin('/', P.lit(8), P.lit(2))) === 4 &&
+    refuseOf(() => ev(P.bin('/', P.lit(8), P.lit(0)))) === 'division by zero' &&
+    refuseOf(() => ev(P.bin('+', P.lit(1), P.lit('x')))) === 'not a number');
+  // —— for：字面量界 ——
+  const threeAlters = P.let('v', P.lit(E('环')), P.for('i', P.lit(1), P.lit(3), P.call('alter', P.v('v'), P.lit(0.2))));
+  check('for i in 1..3 do alter(v, 0.2) → 事件批 3 条（都是 Alter）',
+    ev(threeAlters).shape === 'batch' && ev(threeAlters).items.length === 3 &&
+    ev(threeAlters).items.every(e => e.shape === 'event' && e.kind === 'Alter'));
+  {
+    const W = new World(); run(ev(P.call('generate', V.法阵)), W);
+    const rs = run(ev(threeAlters), W);
+    check('run(批) 按序交世界：generate + 3×alter(0.2) → 3 条都 ok，age = 4.8（= 8·0.2·3）',
+      rs.length === 3 && rs.every(r => r.ok) && Math.abs(W.plant.age - 4.8) < 1e-9);
+  }
+  // —— for 的界读自法阵：三瓣 3 次、环 0 次 ——
+  const petals = v => P.let('v', P.lit(v), P.for('i', P.lit(1), P.count('v', 'fold'), P.call('alter', P.v('v'), P.lit(0.2))));
+  check('for i in 1..count(v, fold) do alter(v, 0.2)：三瓣 → 3 条 Alter；环（fold=0）→ 0 次（null，run → []）',
+    ev(petals(E('三瓣'))).shape === 'batch' && ev(petals(E('三瓣'))).items.length === 3 &&
+    ev(petals(E('环'))) === null && run(ev(petals(E('环'))), new World()).length === 0);
+  check('圈数也是界：for i in 1..count(v, rings) do ward(v) 法阵 → 3 条 Ward',
+    (() => { const b = ev(P.let('v', P.lit(E('法阵')), P.for('i', P.lit(1), P.count('v', 'rings'), P.call('ward', P.v('v')))));
+      return b.shape === 'batch' && b.items.length === 3; })());
+  // —— 计数器可用：alter(v, 0.1*i) → 0.8 + 1.6 + 2.4 = 4.8 ——
+  {
+    const W = new World(); run(ev(P.call('generate', V.法阵)), W);
+    run(ev(P.let('v', P.lit(E('环')), P.for('i', P.lit(1), P.lit(3), P.call('alter', P.v('v'), P.bin('*', P.lit(0.1), P.v('i')))))), W);
+    check('循环变量可用：alter(v, 0.1*i) i=1..3 → age = 0.8+1.6+2.4 = 4.8', Math.abs(W.plant.age - 4.8) < 1e-9);
+  }
+  // —— 嵌套 / 零次 / 非整数界 / 燃料 ——
+  {
+    const nested = ev(P.for('i', P.lit(1), P.lit(2), P.for('j', P.lit(1), P.lit(2), P.call('ward', V.环))));
+    check('嵌套 for 摊平：2×2 → 4 条 Ward', nested.shape === 'batch' && nested.items.length === 4);
+    check('for 的界：5..1 → 0 次（null）；1.5..3 → 2..3 两次；1..100 → too many iterations（燃料 64）',
+      ev(P.for('i', P.lit(5), P.lit(1), P.lit(0))) === null &&
+      (() => { const b = ev(P.for('i', P.lit(1.5), P.lit(3), P.call('ward', V.环))); return b.shape === 'batch' && b.items.length === 2; })() &&
+      refuseOf(() => ev(P.for('i', P.lit(1), P.lit(100), P.lit(0)))) === 'too many iterations');
+  }
+  // —— seq：先 a 后 b ——
+  {
+    const W = new World();
+    const sq = ev(P.seq(P.call('generate', V.法阵), P.call('ward', V.环)));
+    const rs = run(sq, W);
+    check('seq(generate, ward) → 批 2 条，run 按序：plant 在、plot.warded 真',
+      sq.shape === 'batch' && sq.items.length === 2 && rs.every(r => r.ok) && !!W.plant && W.plot.warded === true);
+    check('seq 无事件时返回 b 的值：seq(1, 2) = 2；seq(manifest(法阵), 5) = 5',
+      ev(P.seq(P.lit(1), P.lit(2))) === 2 && ev(P.seq(P.call('manifest', V.法阵), P.lit(5))) === 5);
+  }
+  // —— if（已有）选 for / manifest：三瓣 → 3 次 alter；羽流 → 场 ——
+  {
+    const W = new World(); run(ev(P.call('generate', V.法阵)), W);
+    const prog = v => P.let('v', P.lit(v), P.if(Q.holds('v', ST.sealed),
+      P.for('i', P.lit(1), P.count('v', 'fold'), P.call('alter', P.v('v'), P.lit(0.2))),
+      P.call('manifest', P.v('v'))));
+    const rs = run(ev(prog(E('三瓣'))), W);
+    check('if holds(v, Seal(Loop)) then for i in 1..count(v,fold) do alter(v,0.2) else manifest(v)：三瓣 → 3 条 Alter（age 4.8）；羽流 → 场',
+      rs.length === 3 && rs.every(r => r.ok) && Math.abs(W.plant.age - 4.8) < 1e-9 &&
+      ev(prog(E('羽流'))).shape === 'field');
+  }
 }
 
 console.log('');
