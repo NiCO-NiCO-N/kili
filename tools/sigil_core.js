@@ -22,6 +22,10 @@
 // 公式（L）：atom(dial, cmp, k) | and | or | not —— 协议与逻辑条件是同一种公式；
 //   法阵是让公式真或假的模型（atom 就是法阵上的一个读数事实）。
 // 标准库：manifest / generate / alter / move / destroy / ward / temper（LIB 里的普通函数，核心 ev 不认识它们）
+//   v1.11：库 = 命名空间 lib.field / lib.plant / lib.ward / lib.element（LIB.plant.generate 或
+//   call('lib.plant.generate', …)）；扁平别名 LIB.generate / call('generate') 照旧；库名不符 → no such spell。
+// 命名层（v1.11，§14，仅展示）：名字不是类型 —— 元素 = 5 个连续数；nameOf(state, eps) 把它投到 B⁵
+//   （α=η=heat、β=plasma、γ=crystal、ε=地形偏移），六通道高斯软权重（σ_G = 0.25）；世界与场都不读它。
 // 世界是数据：CATALOG（法术 = 一行）、TERRAINS（基底相态 = 数据）。没有物品表：temper 不匹配名字。
 //   temper(v, pay)：state = base + pay·(phase(v) − base) —— 把地块的基底相态按荷拉向法阵的相态；
 //   元素 = 这 5 个连续数（物质 × 相），不是名字；同一张法阵在不同基底上结果不同（环不代表任何东西）。
@@ -32,6 +36,8 @@
 //       ⑧ 参数：dials(prof, M) / phaseOf / temperState / temper（无测量 → no measure） ⑨ 逻辑语句：sat / guardFormula / if
 //       ⑩ 逻辑拓扑：图式项当公式（satTerm / guardTerm；划 ¬ 交 ∧ 触 ∨）
 //       ⑪ 控制流：for（有界）/ seq / 算术 / count（次数读自法阵）→ 事件批按序交世界
+//       ⑫ 命名层：B⁵ 软权重（toB5 / nameWeights / nameOf / terrainEps，仅展示）
+//       ⑬ 多个库 / 命名空间：LIB.field / plant / ward / element，点号名解析（lib.plant.generate）
 // 用法：node tools/sigil_core.js
 'use strict';
 const { parseSigil, cases, F } = require('./sigil_parse.js');
@@ -111,7 +117,7 @@ function ev(t, env) {
     case 'if':
       return holds(t.cond, env) ? ev(t.a, env) : ev(t.b, env);
     case 'call': {
-      const f = LIB[t.name] || spellOf(t.name);
+      const f = callable(t.name);
       if (typeof f !== 'function') throw new Refused('no such spell: ' + t.name, t);
       return f.apply(null, t.args.map(a => ev(a, env)));
     }
@@ -305,6 +311,47 @@ function temperState(base, phase, pay) {
   return o;
 }
 
+// ---------------------------------------------------------------- 命名层（§14，v1.11）：B⁵ 软权重，仅展示
+// 名字不是类型：元素 = 5 个连续数；名字是 B⁵ 里的一个软区域（高斯权重，σ_G = 0.25）。
+// 投影（展示层选择，不是定律；§15：六通道 = 两根物质轴 Heat/Bond + 两根魔力轴 β/γ）：
+//   α = heat（相/热能）  β = plasma（击穿）  γ = crystal（中性 / 纯结构）  η = heat（火 ↔ 冰）
+//   ε = 地形偏移（基底 heat − 0.5）
+// 没有任何逻辑读它：元素本身（5 个数）就是类型；名字只给展示用（主通道 = argmax，分布才是答案）。
+const B5_CHANNELS = {
+  fire: [0.9, 0.3, 0.2, 0.9], ice: [0.1, 0.2, 0.2, 0.1], water: [0.4, 0.15, 0.2, 0.4],
+  lightning: [0.5, 0.9, 0.2, 0.5], arcane: [0.5, 0.5, 0.9, 0.5], steam: [0.55, 0.4, 0.5, 0.7],
+};
+const B5_SIGMA = 0.25;
+function toB5(st, eps) {
+  const c = v => Math.max(0, Math.min(1, Number(v) || 0));
+  const h = c(st && st.heat), be = c(st && st.plasma), g = c(st && st.crystal);
+  return [h, be, g, h, Number(eps) || 0];
+}
+function nameWeights(st, eps) {
+  const b = toB5(st, eps);
+  const q = [b[0] + b[4], b[1], b[2], b[3]];
+  const w = {}; let sum = 0;
+  for (const k of Object.keys(B5_CHANNELS)) {
+    const c = B5_CHANNELS[k];
+    let d2 = 0;
+    for (let i = 0; i < 4; i++) d2 += (q[i] - c[i]) * (q[i] - c[i]);
+    const v = Math.exp(-d2 / (2 * B5_SIGMA * B5_SIGMA));
+    w[k] = v; sum += v;
+  }
+  for (const k of Object.keys(w)) w[k] /= sum;
+  return w;
+}
+function nameOf(st, eps) {
+  const w = nameWeights(st, eps);
+  let best = null, bw = -1;
+  for (const k of Object.keys(w)) if (w[k] > bw) { bw = w[k]; best = k; }
+  return best;
+}
+function terrainEps(t) {
+  const b = TERRAINS[t] || TERRAINS.earth;
+  return b.heat - 0.5;
+}
+
 // ---------------------------------------------------------------- 名录（数据）：法术 = 一行
 // 一行 = { proto, need, args, steps, reply }：
 //   proto  协议名（PROTOS 的键；null = 任何图式值）
@@ -396,16 +443,32 @@ function replyOf(r, ctx) {
 }
 
 // 通用施法：名录查一行 → 查协议 → 造事件（世界怎么变是 World 的事）
-function cast(name, v, ...args) {
-  const entry = CATALOG[name];
-  if (!entry) throw new Refused('no such spell: ' + name);
-  guardProto(entry.proto, v, name);
-  return { shape: 'event', kind: name, prof: v.prof, M: v.M || null, args: args };
-}
+// v1.11：名字可带库命名空间：'generate' | 'plant.generate' | 'lib.plant.generate'
+//   （库名与法术不符 / 未知库 / 未知法术 → no such spell: <原名>）
+const SPELL_LIB = {
+  Generate: 'plant', Alter: 'plant', Move: 'plant', Destroy: 'plant',
+  Ward: 'ward', Temper: 'element',
+};
 const capName = s => s.charAt(0).toUpperCase() + s.slice(1);
+function spellName(name) {
+  const parts = String(name).split('.');
+  if (parts.length > 3 || (parts.length === 3 && parts[0] !== 'lib')) return null;
+  const key = capName(parts[parts.length - 1]);
+  if (!Object.prototype.hasOwnProperty.call(CATALOG, key)) return null;
+  if (parts.length === 1) return key;
+  const lib = parts.length === 3 ? parts[1] : parts[0];
+  return SPELL_LIB[key] === lib ? key : null;
+}
+function cast(name, v, ...args) {
+  const key = spellName(name);
+  if (!key) throw new Refused('no such spell: ' + name);
+  const entry = CATALOG[key];
+  guardProto(entry.proto, v, key);
+  return { shape: 'event', kind: key, prof: v.prof, M: v.M || null, args: args };
+}
 function spellOf(name) {
-  const key = capName(name);
-  if (!CATALOG[key]) return null;
+  const key = spellName(name);
+  if (!key) return null;
   return (v, ...args) => cast(key, v, ...args);
 }
 const LIB = {
@@ -413,6 +476,24 @@ const LIB = {
 };
 for (const name of Object.keys(CATALOG)) {
   LIB[name.charAt(0).toLowerCase() + name.slice(1)] = (v, ...args) => cast(name, v, ...args);
+}
+// v1.11：库 = 命名空间（每组一张表）。扁平别名保留（LIB.generate / call('generate') 照旧）。
+//   lib.field.manifest · lib.plant.generate/alter/move/destroy · lib.ward.ward · lib.element.temper
+// 'ward' 既是扁平动词也是库名：函数本身就是命名空间（LIB.ward(v) 与 LIB.ward.ward(v) 同一函数）。
+LIB.field = { manifest: LIB.manifest };
+LIB.plant = { generate: LIB.generate, alter: LIB.alter, move: LIB.move, destroy: LIB.destroy };
+LIB.element = { temper: LIB.temper };
+LIB.ward.ward = LIB.ward;
+
+// 名字 → 可调用（v1.11）：扁平（'generate'）| 库命名空间（'plant.generate' / 'lib.plant.generate'）| 名录动态行（spellOf）
+function callable(name) {
+  const parts = String(name).split('.');
+  if (parts.length === 1) return typeof LIB[name] === 'function' ? LIB[name] : spellOf(name);
+  const lib = parts.length === 3 && parts[0] === 'lib' ? parts[1] : (parts.length === 2 ? parts[0] : null);
+  if (lib === null) return null;
+  const group = LIB[lib];
+  const verb = parts[parts.length - 1];
+  return group && typeof group[verb] === 'function' ? group[verb] : null;
 }
 
 // ---------------------------------------------------------------- 世界 = REPL（堆 + 账本）
@@ -947,6 +1028,70 @@ console.log('== J. 程序层补全：if 已有 / for（有界）/ seq / 算术 /
       rs.length === 3 && rs.every(r => r.ok) && Math.abs(W.plant.age - 4.8) < 1e-9 &&
       ev(prog(E('羽流'))).shape === 'field');
   }
+}
+
+console.log('== K. 命名层：B⁵ 软权重（§14，仅展示）==');
+{
+  const fire = { heat: 0.9, bond: 0.3, crystal: 0.05, plasma: 0.55, fluid: 0.35 };
+  const ice = { heat: 0.1, bond: 0.7, crystal: 0.85, plasma: 0.0, fluid: 0.15 };
+  const water = { heat: 0.35, bond: 0.25, crystal: 0.0, plasma: 0.0, fluid: 1.0 };
+  const bolt = { heat: 0.5, bond: 0.2, crystal: 0.0, plasma: 1.0, fluid: 0.0 };
+  const arcane = { heat: 0.5, bond: 0.5, crystal: 1.0, plasma: 0.0, fluid: 0.0 };
+  const steam = { heat: 0.7, bond: 0.5, crystal: 0.3, plasma: 0.4, fluid: 0.3 };
+  const wf = nameWeights(fire);
+  check('六通道软权重：六个通道都在，Σ = 1',
+    Object.keys(wf).length === 6 && Math.abs(Object.values(wf).reduce((a, b) => a + b, 0) - 1) < 1e-12);
+  check('主通道（argmax，仅展示）：火 / 冰 / 水 / 雷 / 奥术 / 蒸汽各归其位',
+    nameOf(fire) === 'fire' && nameOf(ice) === 'ice' && nameOf(water) === 'water' &&
+    nameOf(bolt) === 'lightning' && nameOf(arcane) === 'arcane' && nameOf(steam) === 'steam');
+  const b = toB5(fire, 0);
+  check('B⁵ 投影：α = η = heat、β = plasma、γ = crystal、ε = 环境偏移',
+    b.length === 5 && b[0] === 0.9 && b[1] === 0.55 && b[2] === 0.05 && b[3] === 0.9 && b[4] === 0);
+  check('地形偏移 ε：土 −0.25 / 水 −0.15 / 余烬 +0.30',
+    Math.abs(terrainEps('earth') + 0.25) < 1e-12 && Math.abs(terrainEps('water') + 0.15) < 1e-12 &&
+    Math.abs(terrainEps('ember') - 0.30) < 1e-12);
+  const w0 = nameWeights({ heat: 0.50, bond: 0.5, crystal: 0.3, plasma: 0.2, fluid: 0.5 });
+  const w1 = nameWeights({ heat: 0.51, bond: 0.5, crystal: 0.3, plasma: 0.2, fluid: 0.5 });
+  check('软权重连续：heat 0.50 → 0.51 各通道变化 < 0.02（没有阈值跳变）',
+    Object.keys(w0).every(k => Math.abs(w1[k] - w0[k]) < 0.02));
+  check('同一状态：余烬上 fire 权重 > 土上 fire 权重（ε 只平移，不改通道几何）',
+    nameWeights(fire, terrainEps('ember')).fire > nameWeights(fire, terrainEps('earth')).fire + 0.05);
+  const W = new World();
+  run(ev(P.call('temper', iv('法阵'), P.lit(0.6))), W);
+  check('世界元素（temper 后）= 5 个相态数，没有名字字段；名字由 nameOf 现算（展示）',
+    !!W.element && W.element.name === undefined && typeof nameOf(W.element, terrainEps('earth')) === 'string' &&
+    nameOf(W.element, terrainEps('earth')) === nameOf(W.element, terrainEps('earth')));
+}
+
+console.log('== L. 多个库 / 命名空间：lib.field · lib.plant · lib.ward · lib.element ==');
+{
+  check('库分组：LIB.plant 有 generate/alter/move/destroy；LIB.ward.ward；LIB.element.temper；LIB.field.manifest',
+    ['generate', 'alter', 'move', 'destroy'].every(k => typeof LIB.plant[k] === 'function') &&
+    typeof LIB.ward.ward === 'function' && typeof LIB.element.temper === 'function' &&
+    typeof LIB.field.manifest === 'function');
+  check('扁平别名保留：LIB.generate === LIB.plant.generate、LIB.ward === LIB.ward.ward、LIB.temper === LIB.element.temper、LIB.manifest === LIB.field.manifest',
+    LIB.generate === LIB.plant.generate && LIB.ward === LIB.ward.ward && LIB.temper === LIB.element.temper &&
+    LIB.manifest === LIB.field.manifest);
+  check('点号调用：LIB.plant.generate(法阵) → Generate；LIB.ward.ward(环) → Ward；LIB.element.temper(焰, 0.6) → Temper',
+    LIB.plant.generate(E('法阵')).kind === 'Generate' && LIB.ward.ward(E('环')).kind === 'Ward' &&
+    LIB.element.temper(inkVal('焰'), 0.6).kind === 'Temper');
+  check('程序层点号名：call("lib.plant.generate", 法阵) → Generate；call("plant.alter", 环, 0.6) → Alter',
+    ev(P.call('lib.plant.generate', V.法阵)).kind === 'Generate' &&
+    ev(P.call('plant.alter', V.环, P.lit(0.6))).kind === 'Alter');
+  check('lib.field.manifest(法阵) → 场（不写世界）；call("lib.field.manifest", 法阵) → field',
+    LIB.field.manifest(E('法阵')).shape === 'field' && ev(P.call('lib.field.manifest', V.法阵)).shape === 'field');
+  check('库名与法术不符 / 未知库 / 未知法术 → no such spell: <原名>',
+    refuseOf(() => cast('plant.ward', E('环'))) === 'no such spell: plant.ward' &&
+    refuseOf(() => ev(P.call('lib.ward.generate', V.法阵))) === 'no such spell: lib.ward.generate' &&
+    refuseOf(() => ev(P.call('lib.plant.nope', V.法阵))) === 'no such spell: lib.plant.nope' &&
+    refuseOf(() => ev(P.call('nope', V.环))) === 'no such spell: nope');
+  check('点号名也走协议守卫：cast("lib.plant.alter", loop, 0.6) → kind Alter（不是 no such spell）',
+    refuseOf(() => cast('lib.plant.alter', ev(ST.loop), 0.6)) === 'kind Alter');
+  const W = new World();
+  run(ev(P.call('lib.plant.generate', V.法阵)), W);
+  const rs = run(ev(P.call('lib.plant.alter', V.环, P.lit(0.6))), W);
+  check('点号名在世界里：generate → alter 0.6 荷 → ok，age = 4.8',
+    rs[0].ok && Math.abs(W.plant.age - 4.8) < 1e-9);
 }
 
 console.log('');

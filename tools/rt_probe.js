@@ -1,8 +1,10 @@
-// v1.8 运行时探针：index.html 里的 v1.6 逻辑拓扑 + v1.7 控制流（与 tools/sigil_core.js 同一套语义）
+// v1.11 运行时探针：index.html 里的 v1.6 逻辑拓扑 + v1.7 控制流 + v1.10 Ward / Temper + v1.11 命名层 / 库命名空间
 //
 // 从 index.html 抠出运行时函数（grab / NAMES），在 Node 里跑：
 //   A. 逻辑拓扑进运行时：measureInk → M.logic / M.term；sigilCaps 带出；lowerManifest / lowerSigil 事件带 logic / term
 //   B. 控制流进运行时：sgEv / sgRun（for / seq / 算术 / count / if holds；图式项当公式 sgSatTerm）
+//   C. 世界补 Ward / Temper：plot.warded / world.element（5 个相态数，无 kind）/ phaseOf / temperState / TERRAINS
+//   D. 命名层（B⁵ 软权重，仅展示）+ 库命名空间（lib.field / lib.plant / lib.ward / lib.element；点号名解析）
 // 用法：node tools/rt_probe.js
 const fs = require('fs');
 const path = require('path');
@@ -46,12 +48,13 @@ function grabConst(name) {
 const NAMES = ['clamp', 'sm01', 'topSpec', 'cholSolve', 'resampleStroke', 'inkLogic', 'inkTerm', 'sigPretty',
   'measureInk', 'twinPts', 'ringPts', 'starPts', 'spiralPts', 'ellPts', 'discPts', 'plumePts', 'sigilPts', 'emberPts',
   'wGrowth', 'flowerTraits', 'sigilCaps', 'readParams', 'phaseOf', 'temperState', 'generateCharter',
+  'toB5', 'nameWeights', 'nameOf', 'terrainEps',
   'lowerManifest', 'lowerSigil',
   'worldReceiveEvent', 'worldReceive', 'stepPlant', 'wiltPlant', 'tickWorld', 'worldAdvanceTo', 'castSeal',
   'sgRefuse', 'sgIsSigil', 'sgOuter', 'sgProf', 'sgUnrealizable', 'sgDials', 'sgSat', 'sgSatTerm', 'sgGuard',
   'sgGuardTerm', 'sgHolds', 'sgEvalTerm', 'sgSigil', 'sgCall', 'sgNum', 'sgCollect', 'sgEv', 'sgRun'];
-const CONSTS = ['WRULES', 'GENERATE_MIN', 'PHASE_KEYS', 'TERRAINS', 'world', 'SG', 'SG_FULL', 'SG_DIAL', 'SG_EPS',
-  'SG_CMP', 'SG_MAX', 'SL', 'SQ', 'SP'];
+const CONSTS = ['WRULES', 'GENERATE_MIN', 'PHASE_KEYS', 'TERRAINS', 'B5_CHANNELS', 'B5_SIGMA', 'world', 'SG',
+  'SG_FULL', 'SG_DIAL', 'SG_EPS', 'SG_CMP', 'SG_MAX', 'SG_LIB', 'SL', 'SQ', 'SP'];
 const block = NAMES.map(grab).join('\n\n') + '\n\n' + CONSTS.map(grabConst).join('\n');
 const QS = { get: k => (k === 'nl' ? '5' : k === 'jit' ? '0' : null) };
 const P = { texW: 1.0 };
@@ -305,11 +308,52 @@ console.log('== C. 运行时世界补 Ward / Temper（v1.10，与 tools/sigil_co
     F.sgEv(hotOrMan('环')).shape === 'field');
 }
 
+console.log('== D. 命名层（v1.11，§14，仅展示）+ 库命名空间（lib.field / lib.plant / lib.ward / lib.element）==');
+{
+  const fire = { heat: 0.9, bond: 0.3, crystal: 0.05, plasma: 0.55, fluid: 0.35 };
+  const ice = { heat: 0.1, bond: 0.7, crystal: 0.85, plasma: 0.0, fluid: 0.15 };
+  const water = { heat: 0.35, bond: 0.25, crystal: 0.0, plasma: 0.0, fluid: 1.0 };
+  const bolt = { heat: 0.5, bond: 0.2, crystal: 0.0, plasma: 1.0, fluid: 0.0 };
+  const arcane = { heat: 0.5, bond: 0.5, crystal: 1.0, plasma: 0.0, fluid: 0.0 };
+  const steam = { heat: 0.7, bond: 0.5, crystal: 0.3, plasma: 0.4, fluid: 0.3 };
+  const wf = F.nameWeights(fire);
+  check('命名层：六通道软权重 Σ = 1；火 / 冰 / 水 / 雷 / 奥术 / 蒸汽各归其位（仅展示）',
+    Object.keys(wf).length === 6 && Math.abs(Object.values(wf).reduce((a, b) => a + b, 0) - 1) < 1e-12 &&
+    F.nameOf(fire) === 'fire' && F.nameOf(ice) === 'ice' && F.nameOf(water) === 'water' &&
+    F.nameOf(bolt) === 'lightning' && F.nameOf(arcane) === 'arcane' && F.nameOf(steam) === 'steam');
+  const b = F.toB5(fire, 0);
+  check('B⁵ 投影：α = η = heat、β = plasma、γ = crystal；地形偏移 ε = 基底 heat − 0.5（土 −0.25 / 余烬 +0.30）',
+    b[0] === 0.9 && b[1] === 0.55 && b[2] === 0.05 && b[3] === 0.9 &&
+    Math.abs(F.terrainEps('earth') + 0.25) < 1e-12 && Math.abs(F.terrainEps('ember') - 0.30) < 1e-12);
+  reset();
+  F.sgRun(F.sgEv(letV('法阵', SP.call('temper', SP.v('v'), SP.lit(0.6)))));
+  check('世界元素（temper 后）没有名字字段；名字由 nameOf 现算（展示用）',
+    !!F.world.element && F.world.element.name === undefined &&
+    typeof F.nameOf(F.world.element, F.terrainEps('earth')) === 'string');
+
+  // —— 库命名空间（与 tools/sigil_core.js 同一套） ——
+  check('库命名空间调用：lib.plant.generate → Generate；lib.ward.ward → Ward；lib.element.temper → Temper；lib.field.manifest → field',
+    F.sgEv(letV('法阵', SP.call('lib.plant.generate', SP.v('v')))).ev.kind === 'Generate' &&
+    F.sgEv(letV('环', SP.call('lib.ward.ward', SP.v('v')))).ev.kind === 'Ward' &&
+    F.sgEv(letV('焰', SP.call('lib.element.temper', SP.v('v'), SP.lit(0.6)))).ev.kind === 'Temper' &&
+    F.sgEv(letV('法阵', SP.call('lib.field.manifest', SP.v('v')))).shape === 'field');
+  check('库名与动词不符 / 未知库 / 未知动词 → no such spell: <原名>',
+    refOf(() => F.sgEv(letV('环', SP.call('lib.plant.ward', SP.v('v'))))) === 'no such spell: lib.plant.ward' &&
+    refOf(() => F.sgEv(letV('法阵', SP.call('lib.ward.generate', SP.v('v'))))) === 'no such spell: lib.ward.generate' &&
+    refOf(() => F.sgEv(letV('法阵', SP.call('lib.plant.nope', SP.v('v'))))) === 'no such spell: lib.plant.nope' &&
+    refOf(() => F.sgEv(letV('环', SP.call('nope', SP.v('v'))))) === 'no such spell: nope');
+  reset();
+  const r = F.sgRun(F.sgEv(SP.seq(letV('法阵', SP.call('lib.plant.generate', SP.v('v'))),
+                                 letV('法阵', SP.call('lib.plant.alter', SP.v('v'), SP.lit(0.6))))));
+  check('点号名在世界里：lib.plant.generate → lib.plant.alter 0.6 荷 → 两条 ok，age = 4.8',
+    r.length === 2 && r.every(x => x === true) && Math.abs(F.world.plant.age - 4.8) < 1e-9);
+}
+
 console.log('');
 if (fails.length) {
   console.log('运行时探针：' + fails.length + ' / ' + total + ' 不符');
   for (const f of fails) console.log('  - ' + f);
   process.exitCode = 1;
 } else {
-  console.log('运行时探针：' + total + ' / ' + total + ' ok（index.html 里的 v1.6 逻辑拓扑 + v1.7 控制流 + v1.10 Ward / Temper）');
+  console.log('运行时探针：' + total + ' / ' + total + ' ok（index.html 里的 v1.6 逻辑拓扑 + v1.7 控制流 + v1.10 Ward / Temper + v1.11 命名层 / 库命名空间）');
 }
