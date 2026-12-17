@@ -9,7 +9,9 @@
 //       | rep(m, S)    rep     角向占优阶读数标注（m 由角向谱量出；不是复制）
 //       | not(A)       not     划：一条开放笔穿过 A 的圈（两端在外、笔身入圈）→ 否定
 //       | and(A, B)    and     交：两个圈的区域交叠（互不包含、彼此 10%–90% 在对方内）→ 合取
-//       | or(A, B)     or      触：两个圈的边界相接（互不进入、最近距离 < 0.06·rMean）→ 析取
+//       | or(A, B)     or      触：两个圈的边界相接（互入 < 10%、最近距离 < 0.06·rMean）→ 析取
+//       | join(A, B)   join    接：两条开放笔的端点相接（一笔画成两段；端点距 < 0.05·rMean、
+//                              接点度 = 2（只有这两条笔的端点）、向外切线反向 dot < −0.5）→ 通路
 //
 // 逻辑构造子是 v1.6 加进图式层的：图式项本身可当公式读（sigil_core.js 的 satTerm）——
 //   原子 = 任意图 P（样本）：v ⊒ prof(P)（五个拓扑读数逐项 ≥）；not/and/or 按 ∧ ∨ ¬ 组合。
@@ -20,7 +22,8 @@
 //   所以 nest(○, S) 要求 S 里没有封；nest(◎, S) 任意；⊗ 两边都可以有封（两圈相交即可）。
 //   由此 S ≤ C，但 S 可以 > N（2 圈 + 1 笔三瓣：S=3、N=2）。
 //
-// 读数代数（prof）：C/P 可加、N 取 max、A 取 max（rep）、S 累加、nest 加一圈（C+1, N+1, S+[r 封]）。
+// 读数代数（prof）：C/P 可加、N 取 max、A 取 max（rep）、S 累加、nest 加一圈（C+1, N+1, S+[r 封]）；
+//   关系构造子（交 / 触 / 接）与 ⊗ 同组：C/P/S 相加，N/A 取 max（关系不是数量）。
 'use strict';
 
 const loop = { op: 'loop', sealed: false };
@@ -33,12 +36,21 @@ const rep = (n, a) => ({ op: 'rep', n, a });
 const not = a => ({ op: 'not', a });
 const and = (a, b) => ({ op: 'and', a, b });
 const or = (a, b) => ({ op: 'or', a, b });
+// v1.9 连接构造子（可画；拓扑 = 接）：两条开放笔端点相接 → 一笔两段（关系，不是数量）
+const join = (a, b) => ({ op: 'join', a, b });
 // 外圈：loop → 自己；nest → 它的 ring；rep → 里面那层的外圈；别的（port / tensor / 逻辑）→ null
 function outerRing(t) {
   if (!t) return null;
   if (t.op === 'loop') return t;
   if (t.op === 'nest') return t.ring;
   if (t.op === 'rep') return outerRing(t.a);
+  return null;
+}
+// 端口：port → 自己；rep → 里面那层的端口；别的（loop / nest / tensor / 逻辑）→ null
+function outerPort(t) {
+  if (!t) return null;
+  if (t.op === 'port') return t;
+  if (t.op === 'rep') return outerPort(t.a);
   return null;
 }
 function ports(n) { let t = port; for (let i = 1; i < n; i++) t = tensor(t, port); return t; }
@@ -50,7 +62,7 @@ function isSigil(t) {
   switch (t.op) {
     case 'loop': case 'port': case 'tensor': case 'nest': case 'rep': return true;
     case 'not': return isSigil(t.a);
-    case 'and': case 'or': return isSigil(t.a) && isSigil(t.b);
+    case 'and': case 'or': case 'join': return isSigil(t.a) && isSigil(t.b);
     default: return false;
   }
 }
@@ -79,7 +91,8 @@ function prof(t) {
       const c = prof(t.a);
       return { C: c.C, P: c.P + 1, N: c.N, A: c.A, S: c.S };
     }
-    case 'and': case 'or': {
+    case 'and': case 'or': case 'join': {
+      // 关系构造子（交 / 触 / 接）：与 ⊗ 同一组读数（C/P/S 相加，N/A 取 max）
       const a = prof(t.a), b = prof(t.b);
       return { C: a.C + b.C, P: a.P + b.P, N: Math.max(a.N, b.N), A: Math.max(a.A, b.A), S: a.S + b.S };
     }
@@ -99,6 +112,10 @@ function unrealizable(t) {
     }
     case 'and': case 'or': {
       if (!outerRing(t.a) || !outerRing(t.b)) return t.op + ' needs two loops';
+      return unrealizable(t.a) || unrealizable(t.b);
+    }
+    case 'join': {
+      if (!outerPort(t.a) || !outerPort(t.b)) return 'join needs two ports';
       return unrealizable(t.a) || unrealizable(t.b);
     }
     case 'nest': {
@@ -128,6 +145,7 @@ function pretty(t) {
   if (t.op === 'not') return 'Not(' + pretty(t.a) + ')';
   if (t.op === 'and') return 'And(' + pretty(t.a) + ', ' + pretty(t.b) + ')';
   if (t.op === 'or') return 'Or(' + pretty(t.a) + ', ' + pretty(t.b) + ')';
+  if (t.op === 'join') return 'Join(' + pretty(t.a) + ', ' + pretty(t.b) + ')';
   if (t.op === 'tensor') {
     const items = flattenTensor(t);
     const parts = [];
@@ -197,6 +215,10 @@ function parsePretty(str) {
       i += 3; const a = parseExpr(); eat(','); const b = parseExpr(); eat(')');
       return or(a, b);
     }
+    if (s.startsWith('Join(', i)) {
+      i += 5; const a = parseExpr(); eat(','); const b = parseExpr(); eat(')');
+      return join(a, b);
+    }
     if (s.startsWith('Rep(', i)) {
       i += 4; const n = num(); eat(',');
       const inner = parseExpr(); eat(')');
@@ -251,7 +273,7 @@ function sealAll(t, str) {
 }
 
 module.exports = {
-  loop, sealed, port, tensor, nest, rep, not, and, or, ports, nestN,
-  isRing, isSigil, isSealedRing, outerRing,
+  loop, sealed, port, tensor, nest, rep, not, and, or, join, ports, nestN,
+  isRing, isSigil, isSealedRing, outerRing, outerPort,
   prof, unrealizable, wellFormed, pretty, parsePretty,
 };

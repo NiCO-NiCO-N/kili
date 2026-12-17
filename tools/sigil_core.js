@@ -230,12 +230,13 @@ function guardFormula(f, d, name) {
 // 原子 = 任意图 P（样本）：v ⊒ prof(P) —— 五个拓扑读数逐项 ≥（v 的能力至少盖住 P）。
 //   Seal(Loop) 真 ⇔ 有圈且封；Rep(3, Seal(Loop)) 真 ⇔ 圈、封、折数 ≥ 3；
 //   Loop ⊗ Loop 真 ⇔ C ≥ 2（不要求嵌套）；Port×2 真 ⇔ P ≥ 2。
-// 划 not(A) = ¬A；交 and(A, B) = A ∧ B；触 or(A, B) = A ∨ B（与 L 公式的 not/and/or 同一套语义）。
+// 划 not(A) = ¬A；交 and(A, B) = A ∧ B；触 or(A, B) = A ∨ B；接 join(A, B) = A ∧ B（与 ⊗ 同读数，
+// 当公式时与 and 同义：两条通路都要成立）。
 const PROF_DIAL = { C: 'rings', P: 'flow', N: 'depth', A: 'fold', S: 'seal' };
 function satTerm(t, d) {
   switch (t.op) {
     case 'not': return !satTerm(t.a, d);
-    case 'and': return satTerm(t.a, d) && satTerm(t.b, d);
+    case 'and': case 'join': return satTerm(t.a, d) && satTerm(t.b, d);
     case 'or': return satTerm(t.a, d) || satTerm(t.b, d);
     default: {
       const p = ST.prof(t);
@@ -252,7 +253,7 @@ function satTerm(t, d) {
 function guardTerm(t, d, name) {
   switch (t.op) {
     case 'not': return satTerm(t.a, d) ? 'not satisfied: ' + ST.pretty(t) : null;
-    case 'and': {
+    case 'and': case 'join': {
       for (const x of [t.a, t.b]) { const r = guardTerm(x, d, name); if (r) return r; }
       return null;
     }
@@ -554,9 +555,9 @@ console.log('== A. 墨迹 → 图式项 → 值：prof == 测量 ==');
     if (back && ST.pretty(back) === r.tree && JSON.stringify(back) === JSON.stringify(r.term)) rt++;
     else console.log('  [FAIL] ' + name + '  pretty 与项不互逆：' + r.tree);
   }
-  check('29 条墨迹 → 图式项 → 值：prof == 测量（' + match + '/' + total + '）', match === total && total === 29);
-  check('29 条图式项都可画（封对包含向上封闭：' + wf + '/' + total + '）', wf === total && total === 29);
-  check('29 条 pretty ↔ 项互逆（tree 是项的打印，不是第二套语法：' + rt + '/' + total + '）', rt === total && total === 29);
+  check('36 条墨迹 → 图式项 → 值：prof == 测量（' + match + '/' + total + '）', match === total && total === 36);
+  check('36 条图式项都可画（封对包含向上封闭：' + wf + '/' + total + '）', wf === total && total === 36);
+  check('36 条 pretty ↔ 项互逆（tree 是项的打印，不是第二套语法：' + rt + '/' + total + '）', rt === total && total === 36);
 }
 
 console.log('== B. 组合子定律（图式项）==');
@@ -804,7 +805,7 @@ console.log('== I. 逻辑拓扑：图式项本身是公式（划 ¬ / 交 ∧ / 
   check('原子 = 图样本：Seal(Loop) 真 ⇔ rings≥1/3 ∧ seal≥1/3（法阵 / 环真、盘假）',
     satTerm(ST.sealed, d(E('法阵'))) === true && satTerm(ST.sealed, d(E('环'))) === true &&
     satTerm(ST.sealed, d(E('盘'))) === false);
-  check('原子与 L 公式是同一件事：29 条夹具上 satTerm(Seal(Loop)) == sat(rings≥1/3 ∧ seal≥1/3)',
+  check('原子与 L 公式是同一件事：36 条夹具上 satTerm(Seal(Loop)) == sat(rings≥1/3 ∧ seal≥1/3)',
     cases.every(c => {
       const v = inkVal(c[0]), dd = d(v);
       return satTerm(ST.sealed, dd) === sat(L.and(L.atom('rings', '>=', 1 / 3), L.atom('seal', '>=', 1 / 3)), dd);
@@ -849,6 +850,28 @@ console.log('== I. 逻辑拓扑：图式项本身是公式（划 ¬ / 交 ∧ / 
     ST.pretty(inkVal('划').term) === 'Not(Seal(Loop))' &&
     ST.pretty(inkVal('交').term) === 'And(Seal(Loop), Seal(Loop))' &&
     ST.pretty(inkVal('触').term) === 'Or(Seal(Loop), Loop)');
+  // —— 接（v1.9）：Join(A, B) = 两条开放笔端点相接（一笔两段）——
+  const J = ST.join(ST.port, ST.port);
+  check('接：prof(Join(Port, Port)) = C0 P2 N0 A0 S0（与 ⊗ 同：接是关系不是数量）',
+    profStr(ev(J).prof) === 'C0 P2 N0 A0 S0' && profStr(ev(ST.tensor(ST.port, ST.port)).prof) === profStr(ev(J).prof));
+  check('接的可画性：join 两边都要有端口 —— join(◎, —) / join(—, ◎) → join needs two ports',
+    refuseOf(() => ev(ST.join(ST.sealed, ST.port))) === 'unrealizable: join needs two ports' &&
+    refuseOf(() => ev(ST.join(ST.port, ST.sealed))) === 'unrealizable: join needs two ports');
+  check('接当公式：Join(A, B) 与 and 同义（A ∧ B）—— Join(Port, Port) 对 羽流 / 盘 真、对 环 假；36 条夹具上 == sat(flow ≥ 1/8)；拒收码 = 第一个不成立的图（not satisfied: Port）',
+    sat(J, d(E('羽流'))) === true && sat(J, d(E('盘'))) === true && sat(J, d(E('环'))) === false &&
+    cases.every(c => sat(J, d(inkVal(c[0]))) === sat(L.atom('flow', '>=', 1 / 8), d(inkVal(c[0])))) &&
+    guardTerm(J, d(E('环')), 'x') === 'not satisfied: Port');
+  check('墨迹夹具：一圈切成两段半圆（端点相接）→ Join(Port, Port)；羽流 5 笔根部相近但不同向 → 仍是 Port×5',
+    inkVal('连接').term.op === 'join' && ST.pretty(inkVal('连接').term) === 'Join(Port, Port)' &&
+    ST.pretty(inkVal('羽流').term) === 'Rep(4, Port×5)');
+  // —— rep 的真 n 重积（v1.9）：把环切成 m 段弧（fold(m)）→ 读数折叠成 A=m、C 仍 1 ——
+  check('真 n 重积 = 把环切成 m 段弧（fold(3..8)）：A=m、C 仍 1、S 仍 1 —— rep 是折叠后的读数，不是 m 份拷贝',
+    [3, 4, 5, 6, 7, 8].every(m => {
+      const t = inkVal('重积 fold(' + m + ')').term;
+      const p = ST.prof(t);
+      return p.A === m && p.C === 1 && p.S === 1 && ST.pretty(t) === 'Rep(' + m + ', Seal(Loop))';
+    }) && profStr(ST.prof(ST.rep(3, ST.sealed))) === 'C1 P0 N1 A3 S1' &&
+    profStr(ST.prof(ST.tensor(ST.sealed, ST.tensor(ST.sealed, ST.sealed)))) === 'C3 P0 N1 A0 S3');
 }
 
 console.log('== J. 程序层补全：if 已有 / for（有界）/ seq / 算术 / count（次数读自法阵）==');

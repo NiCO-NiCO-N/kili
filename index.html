@@ -2482,7 +2482,8 @@ function resampleStroke(ps, step) {
    运行时与 tools/sigil_parse.js 共用这一份实现（parser 直接调它 —— 同一把尺子，金标 29/29）：
      划（not）：一条开放笔两端都在圈外、笔身 ≥15% 的点在圈内 → 这个圈被否定（该笔被消耗，P+1）
      交（and）：两个根圈区域交叠（互有 10%–90% 的点在对方内）→ 合取
-     触（or）：两个根圈边界相接（互入 <5%、最近边界距 < 0.06·rMean）→ 析取
+     触（or）：两个根圈边界相接（互入 <10%、最近边界距 < 0.06·rMean）→ 析取
+     接（join）：两条开放笔端点相接（端点距 < 0.05·rMean、该点度 = 2、向外切线反向）→ Join(A, B)
    返回（下标都是闭合笔 / 根圈的下标，按笔画顺序）：
      slash[i]   第 i 个闭合笔被划掉
      rel        [[a, b, 'and'|'or'], …]：根圈之间的逻辑关系（一圈只配一次）
@@ -2563,18 +2564,56 @@ function inkLogic(strokes, rMean) {
     for (const q of la) if (inside(q, lb)) fa++;
     for (const q of lb) if (inside(q, la)) fb++;
     fa /= la.length; fb /= lb.length;
+    // 交：互有 ≥10% 的点在对方内（且互不包含）；触：两边都 <10%（不重叠到「交」的程度）且边界距 < 0.06·rMean。
+    // 触的 10% 与交的 10% 同一条线：手绘的相切圆会轻微重叠（实测抖动 0.02 时到 5.9%），5% 会漏读成「无关系」。
     if (fa >= 0.10 && fb >= 0.10 && fa <= 0.90 && fb <= 0.90) rel.push([a, b, 'and']);
-    else if (fa < 0.05 && fb < 0.05) {
+    else if (fa < 0.10 && fb < 0.10) {
       let dmin = 1e9;
       for (const q of la) { const d = distToPoly(q, lb); if (d < dmin) dmin = d; }
       if (dmin < 0.06 * rMean) rel.push([a, b, 'or']);
     }
   }
+  // 接（v1.9）：两条开放笔端点相接 + 方向连续（一笔画成两段）→ Join(A, B)；与划一样消耗端口。
+  //   判据三条：① 端点距 < 0.05·rMean；② 该点只有这两条笔的端点（度 = 2，不是分叉的扇）；
+  //   ③ 向外切线反向（dot < −0.5：两笔在接点处是一条连续的路，不是同向并排的两笔）。
+  //   只有 ① 会把羽流的 5 条笔在根部误读成相接（实测 0.0057），②③ 把它挡掉。
+  const outTan = (ps, atStart) => {
+    const n = ps.length, k = Math.max(1, Math.min(3, n - 1));
+    const dx = atStart ? ps[0].x - ps[k].x : ps[n - 1].x - ps[n - 1 - k].x;
+    const dy = atStart ? ps[0].y - ps[k].y : ps[n - 1].y - ps[n - 1 - k].y;
+    const L = Math.hypot(dx, dy) || 1;
+    return { x: dx / L, y: dy / L };
+  };
+  const endsOf = p => [{ p: p.pts[0], t: outTan(p.pts, true) },
+                       { p: p.pts[p.pts.length - 1], t: outTan(p.pts, false) }];
+  const JOIN_EPS = 0.05 * rMean;
+  const joins = [];
+  const joined = new Array(ports.length).fill(false);
+  for (let i = 0; i < ports.length; i++) {
+    if (joined[i] || portUsed[i] || ports[i].degenerate) continue;
+    const ei = endsOf(ports[i]);
+    for (let j = i + 1; j < ports.length; j++) {
+      if (joined[j] || portUsed[j] || ports[j].degenerate) continue;
+      const ej = endsOf(ports[j]);
+      let hit = false;
+      for (const a of ei) for (const b of ej) {
+        if (Math.hypot(a.p.x - b.p.x, a.p.y - b.p.y) >= JOIN_EPS) continue;
+        if (a.t.x * b.t.x + a.t.y * b.t.y >= -0.5) continue;
+        let deg = 0;   // 同一接点上有几条笔的端点（含自己两条）
+        for (let k = 0; k < ports.length; k++) {
+          if (ports[k].degenerate || portUsed[k]) continue;
+          for (const e of endsOf(ports[k])) if (Math.hypot(e.p.x - a.p.x, e.p.y - a.p.y) < JOIN_EPS) deg++;
+        }
+        if (deg === 2) hit = true;
+      }
+      if (hit) { joins.push([i, j]); joined[i] = joined[j] = true; break; }
+    }
+  }
   let not = 0, and = 0, or = 0, leftPorts = 0;
   for (let i = 0; i < m; i++) if (slash[i]) not++;
   for (const r of rel) { if (r[2] === 'and') and++; else or++; }
-  for (let k = 0; k < ports.length; k++) if (!portUsed[k]) leftPorts++;
-  return { slash, rel, roots, children, seal, leftPorts, not, and, or };
+  for (let k = 0; k < ports.length; k++) if (!portUsed[k] && !joined[k]) leftPorts++;
+  return { slash, rel, joins, roots, children, seal, leftPorts, not, and, or };
 }
 
 /* 图式项（pretty）：由 inkLogic 的读数还原 —— 与 tools/sigil_parse.js 的 tree、
@@ -2604,6 +2643,7 @@ function inkTerm(LG, A) {
       parts.push({ op: e[2], a: termOfRoot(a), b: termOfRoot(b) });
     } else parts.push(termOfRoot(a));
   }
+  for (const j of (LG.joins || [])) parts.push({ op: 'join', a: { op: 'port' }, b: { op: 'port' } });
   let term = parts.length ? parts.reduce(tensor) : null;
   if (LG.leftPorts) {
     let pt = { op: 'port' };
@@ -2620,6 +2660,7 @@ function sigPretty(t) {
   if (t.op === 'not') return 'Not(' + sigPretty(t.a) + ')';
   if (t.op === 'and') return 'And(' + sigPretty(t.a) + ', ' + sigPretty(t.b) + ')';
   if (t.op === 'or') return 'Or(' + sigPretty(t.a) + ', ' + sigPretty(t.b) + ')';
+  if (t.op === 'join') return 'Join(' + sigPretty(t.a) + ', ' + sigPretty(t.b) + ')';
   if (t.op === 'tensor') {
     const items = [];
     (function walk(x) { if (x.op === 'tensor') { walk(x.a); walk(x.b); } else items.push(x); })(t);
@@ -4586,6 +4627,7 @@ const SG = {   // 图式项（可画层 S）的最小运行时：构造子（与
   not: a => ({ op: 'not', a }),
   and: (a, b) => ({ op: 'and', a, b }),
   or: (a, b) => ({ op: 'or', a, b }),
+  join: (a, b) => ({ op: 'join', a, b }),
   ports: n => { let t = SG.port; for (let i = 1; i < n; i++) t = SG.tensor(t, SG.port); return t; },
 };
 const SG_FULL = { rings: 3, flow: 8, depth: 3, fold: 8, seal: 3 };   // 满刻度 = 法阵
@@ -4636,7 +4678,7 @@ function sgIsSigil(t) {
   switch (t.op) {
     case 'loop': case 'port': case 'tensor': case 'nest': case 'rep': return true;
     case 'not': return sgIsSigil(t.a);
-    case 'and': case 'or': return sgIsSigil(t.a) && sgIsSigil(t.b);
+    case 'and': case 'or': case 'join': return sgIsSigil(t.a) && sgIsSigil(t.b);
     default: return false;
   }
 }
@@ -4651,7 +4693,7 @@ function sgProf(t) {
   switch (t.op) {
     case 'loop': return { C: 1, P: 0, N: 1, A: 0, S: t.sealed ? 1 : 0 };
     case 'port': return { C: 0, P: 1, N: 0, A: 0, S: 0 };
-    case 'tensor': case 'and': case 'or': {
+    case 'tensor': case 'and': case 'or': case 'join': {
       const a = sgProf(t.a), b = sgProf(t.b);
       return { C: a.C + b.C, P: a.P + b.P, N: Math.max(a.N, b.N), A: Math.max(a.A, b.A), S: a.S + b.S };
     }
@@ -4679,6 +4721,11 @@ function sgUnrealizable(t) {
     case 'and': case 'or':
       return (!sgOuter(t.a) || !sgOuter(t.b)) ? t.op + ' needs two loops'
         : (sgUnrealizable(t.a) || sgUnrealizable(t.b));
+    case 'join': {
+      const op = x => x && x.op === 'port' ? x : (x && x.op === 'rep' ? op(x.a) : null);
+      return (!op(t.a) || !op(t.b)) ? 'join needs two ports'
+        : (sgUnrealizable(t.a) || sgUnrealizable(t.b));
+    }
     case 'nest': {
       if (!t.ring || t.ring.op !== 'loop') return 'nest ring must be a loop';
       const w = sgUnrealizable(t.inner);
@@ -4709,7 +4756,7 @@ function sgSat(f, d) {
 function sgSatTerm(t, d) {
   switch (t.op) {
     case 'not': return !sgSatTerm(t.a, d);
-    case 'and': return sgSatTerm(t.a, d) && sgSatTerm(t.b, d);
+    case 'and': case 'join': return sgSatTerm(t.a, d) && sgSatTerm(t.b, d);
     case 'or': return sgSatTerm(t.a, d) || sgSatTerm(t.b, d);
     default: {
       const p = sgProf(t);
@@ -4742,7 +4789,7 @@ function sgGuard(f, d, name) {
 function sgGuardTerm(t, d) {
   switch (t.op) {
     case 'not': return sgSatTerm(t.a, d) ? 'not satisfied: ' + sigPretty(t) : null;
-    case 'and': {
+    case 'and': case 'join': {
       for (const x of [t.a, t.b]) { const r = sgGuardTerm(x, d); if (r) return r; }
       return null;
     }

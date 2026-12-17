@@ -171,7 +171,8 @@ function parseSigil(ink, M) {
   }
   const caps = F.sigilCaps(M);
   const C = caps.C, Pp = caps.P, A = caps.A;
-  // 图式项（S）：根（含逻辑连接）⊗ 剩余端口森林，A≥3 时套一层 rep 读数标注
+  // 图式项（S）：根（含逻辑连接）⊗ 接（Join）⊗ 剩余端口森林，A≥3 时套一层 rep 读数标注
+  for (const j of (LG.joins || [])) parts.push(ST.join(ST.port, ST.port));
   let term = parts.length ? parts.reduce((x, y) => ST.tensor(x, y)) : null;
   const leftPorts = LG.leftPorts;
   if (leftPorts) {
@@ -289,6 +290,20 @@ function tangentInk() { // 触：一大一小两个相切的圈（质心在大�
   const sh = (pts, dx) => pts.map(p => ({ x: p.x + dx, y: p.y }));
   return [{ pts: sh(F.ringPts(0.40), -0.40) }, { pts: sh(F.ringPts(0.30), 0.30) }];
 }
+function foldInk(m) {   // rep 的真 n 重积（v1.9）：一圈按 m 阶调半径（把环切成 m 段弧）→ A=m、C=1
+  return [{ pts: F.starPts(0.68, m) }];
+}
+function joinInk() {    // 接（v1.9）：一圈切成两段半圆、端点相接（一笔画成两段）→ Join(Port, Port)
+  const arc = (r, a0, a1) => {
+    const p = [];
+    for (let i = 0; i <= 32; i++) {
+      const a = a0 + (a1 - a0) * i / 32;
+      p.push({ x: r * Math.cos(a), y: r * Math.sin(a) });
+    }
+    return p;
+  };
+  return [{ pts: arc(0.60, 0, Math.PI) }, { pts: arc(0.60, Math.PI, 2 * Math.PI) }];
+}
 
 // ---------------------------------------------------------------- 金标：9 条夹具墨迹 + 16 条变体
 // 夹具 = 测试用的墨迹输入（不是产品预设：index.html 里已经没有任何预设）。
@@ -325,7 +340,7 @@ const cases = [
   ['变体 3圈+0臂（无流/无折）', sigil(3, 0), { C: 3, P: 0, N: 3, A: 0, S: 3, tree: 'Seal(Nest(3, Loop))', gen: false, seal: true, miss: 'more strokes' }],
   ['变体 2圈+1笔三瓣（形有、无开笔）', sigil(2, 0).concat([{ pts: F.starPts(0.68, 3) }]), { C: 3, P: 0, N: 2, A: 3, S: 3, tree: null, gen: false, seal: true, miss: 'more strokes' }],
   ['变体 3圈+1笔闭三瓣（4笔4回路0开：旧门槛误收）', sigil(3, 0).concat([{ pts: F.starPts(0.68, 3) }]), { C: 4, P: 0, N: 3, A: 3, S: 4, tree: null, gen: false, seal: true, miss: 'more strokes' }],
-  ['变体 2圈+2半圆开口弧（2闭+2开、无折）', noFold(), { C: 2, P: 2, N: 2, A: 0, S: 2, tree: 'Seal(Nest(2, Loop)) ⊗ Port×2', gen: false, seal: true, miss: 'no fold' }],
+  ['变体 2圈+2半圆开口弧（2闭+2开、无折）', noFold(), { C: 2, P: 2, N: 2, A: 0, S: 2, tree: 'Seal(Nest(2, Loop)) ⊗ Join(Port, Port)', gen: false, seal: true, miss: 'no fold' }],
   ['变体 法阵 转 0.37 rad', sigil(3, 8, { rot: 0.37 }), { C: 3, P: 8, N: 3, A: 8, S: 3, tree: 'Rep(8, Seal(Nest(3, Loop)) ⊗ Port×8)', gen: true, seal: true, miss: '' }],
   ['变体 法阵 缩 0.70', sigil(3, 8, { scale: 0.70 }), { C: 3, P: 8, N: 3, A: 8, S: 3, tree: 'Rep(8, Seal(Nest(3, Loop)) ⊗ Port×8)', gen: true, seal: true, miss: '' }],
   ['变体 法阵 手绘抖动 0.012', sigil(3, 8, { jit: 0.012, seed: 11 }), { C: 3, P: 8, N: 3, A: 8, S: 3, tree: 'Rep(8, Seal(Nest(3, Loop)) ⊗ Port×8)', gen: true, seal: true, miss: '' }],
@@ -338,7 +353,14 @@ const cases = [
   ['逻辑 划（¬）', slashInk(), { C: 1, P: 1, N: 1, A: 0, S: 1, tree: 'Not(Seal(Loop))', gen: false, seal: true, miss: 'more strokes' }],
   ['逻辑 交（∧）', overlapInk(), { C: 2, P: 0, N: 1, A: 0, S: 2, tree: 'And(Seal(Loop), Seal(Loop))', gen: false, seal: true, miss: 'more strokes' }],
   ['逻辑 触（∨）', tangentInk(), { C: 2, P: 0, N: 1, A: 0, S: 1, tree: 'Or(Seal(Loop), Loop)', gen: false, seal: true, miss: 'more strokes' }],
+  // 连接（v1.9）：两段端点相接的开放笔 → Join(Port, Port)（读数与 ⊗ 同：P=2）
+  ['连接 接（Join）', joinInk(), { C: 0, P: 2, N: 0, A: 0, S: 0, tree: 'Join(Port, Port)', gen: false, seal: false, miss: 'closed rings' }],
 ];
+// rep 的真 n 重积（v1.9）：把环切成 m 段弧（半径按 m 阶调制）—— 读数折叠成 A=m，C 仍是 1（不是 m 份拷贝）
+for (let m = 3; m <= 8; m++) {
+  cases.push(['重积 fold(' + m + ')', foldInk(m),
+    { C: 1, P: 0, N: 1, A: m, S: 1, tree: 'Rep(' + m + ', Seal(Loop))', gen: false, seal: true, miss: 'more strokes' }]);
+}
 
 if (require.main === module) {
 const cols = ['case', 'tree', 'C', 'P', 'N', 'A', 'S', 'att', 'fillCov', 'flip', 'caps', 'lower', 'golden'];
@@ -382,4 +404,4 @@ console.log('\nparse 金标: ' + (checked - bad) + ' / ' + checked + ' ok' +
   '能力规则与 sigilCaps 同一段字符串（index.html）');
 process.exitCode = bad ? 1 : 0;
 }
-module.exports = { parseSigil, fixtures, cases, sigil, sideBySide, noFold, slashInk, overlapInk, tangentInk, F, isClosed, contains };
+module.exports = { parseSigil, fixtures, cases, sigil, sideBySide, noFold, slashInk, overlapInk, tangentInk, joinInk, foldInk, F, isClosed, contains };
