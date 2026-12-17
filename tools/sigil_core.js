@@ -1,4 +1,4 @@
-// SIGIL_CORE.md v1.3 参考实现：图式项 → 值 → 调参 → 协议 / 规格（公式）→ 事件 → 世界
+// SIGIL_CORE.md v1.4 参考实现：图式项 → 值 → 参数（测量读数）→ 协议 / 规格（公式）→ 事件 → 世界
 //
 // 三层语法（v1.1 的对应原则）：
 //   图式项 S（可画，唯一对应墨迹；构造子见 sigil_term.js）：
@@ -7,8 +7,10 @@
 //   程序项 P（施法层，不可画；是施法者的动作，不在墨迹上）：
 //     x | λx. P | P P | let x = P in P | if Q then P else P | f(P,…,P) | 字面量；图式项 S 是 P 的子集。
 //   逻辑 Q（程序层的条件）：holds(x, 公式) | Q ∧ Q | Q ∨ Q | ¬Q —— 公式写在读数上。
-// 值：sigil（图式项 + 读数 + 调参）/ field / event / closure
-// 调参（dials）：五个读数归一成五个参数（rings / flow / depth / fold / seal；法阵 = 满刻度 1.00）。
+// 值：sigil（图式项 + 读数 + 参数）/ field / event / closure；带墨迹测量的值还带 M（Measure）
+// 参数（dials）：26 维，全是测量 M 的纯函数 —— 拓扑 5（rings/flow/depth/fold/seal，法阵 = 满刻度）
+//   + 几何 6（fill/bend/spin/stretch/spread/drift）+ 谱 9（h1..h8 + cont）
+//   + 物质与材质 6（crystal/plasma/fluid + heat/bond/seed）；没有 M 时只有拓扑 5 维（readParams 在 index.html）。
 // 公式（L）：atom(dial, cmp, k) | and | or | not —— 协议（类型）与物品规格是同一种公式；
 //   法阵是让公式真或假的模型（atom 就是法阵上的一个几何事实）。
 // 标准库：manifest / generate / alter / move / destroy / ward / make（LIB 里的普通函数，核心 ev 不认识它们）
@@ -18,7 +20,7 @@
 // 金标：① 26 条墨迹 → 图式项 → prof == measureInk（C/P/N/A/S）
 //       ② 26 条可画（封对包含向上封闭） ③ 26 条 pretty ↔ 项互逆
 //       ④ 组合子定律（含 S 可 > N） ⑤ 协议守卫（公式） ⑥ 世界规则 ⑦ 程序层抽象
-//       ⑧ 调参：dials / resolve / make（物品按规格匹配） ⑨ 逻辑语句：sat / guardFormula / if
+//       ⑧ 参数：dials(prof, M) / resolve / make（物品按规格匹配；无测量 → no measure） ⑨ 逻辑语句：sat / guardFormula / if
 // 用法：node tools/sigil_core.js
 'use strict';
 const { parseSigil, cases, F } = require('./sigil_parse.js');
@@ -104,9 +106,11 @@ function evalSigil(t) {
 //   rings = C/3   flow = P/8   depth = N/3   fold = A/8   seal = S/3
 const FULL = { rings: 3, flow: 8, depth: 3, fold: 8, seal: 3 };
 const DIAL_OF = { rings: 'C', flow: 'P', depth: 'N', fold: 'A', seal: 'S' };
-function dials(prof) {
+// 拓扑五维永远有；带测量 M 时并入 readParams(M) 的几何 / 谱 / 物质 / 材质（26 维）。
+function dials(prof, M) {
   const d = {};
   for (const k of Object.keys(FULL)) d[k] = prof[DIAL_OF[k]] / FULL[k];
+  if (M && F.readParams) Object.assign(d, F.readParams(M));
   return d;
 }
 
@@ -175,8 +179,15 @@ function guardProto(proto, v, name) {
 // 物品不是名字，是参数空间里的一块（when = 公式，与协议同一种逻辑）；init = 造出来时的属性。
 // 加一个物品 = 加一行（不改函数、不改世界）。
 const KINDS = {
-  fire: { when: L.and(L.atom('rings', '=', 0), L.atom('flow', '>', 0), L.atom('fold', '<', 0.3)),
+  fire: { when: L.and(L.atom('rings', '=', 0), L.atom('flow', '>', 0), L.atom('fold', '<', 0.3),
+                      L.atom('fill', '>=', 0.5), L.atom('bend', '>=', 0.8), L.atom('cont', '<', 0.2)),
           init: { heat: 0.94, bond: 0.10 } },
+  clay: { when: L.and(L.atom('rings', '=', 0), L.atom('flow', '>', 0), L.atom('fold', '<', 0.3),
+                      L.atom('fill', '>=', 0.5), L.atom('bend', '<', 0.8)),
+          init: { heat: 0.45, bond: 0.70 } },
+  mist: { when: L.and(L.atom('rings', '=', 0), L.atom('flow', '>', 0), L.atom('fold', '<', 0.3),
+                      L.atom('fill', '<', 0.5), L.atom('cont', '>=', 0.3)),
+          init: { heat: 0.30, bond: 0.30 } },
   wind: { when: L.and(L.atom('rings', '=', 0), L.atom('flow', '>=', 0.4), L.atom('fold', '>=', 0.3)),
           init: { heat: 0.30, bond: 0.20 } },
   ice: { when: L.and(L.atom('seal', '>', 0), L.atom('flow', '=', 0), L.atom('fold', '=', 0), L.atom('rings', '<=', 0.4)),
@@ -282,7 +293,7 @@ function cast(name, v, ...args) {
   const entry = CATALOG[name];
   if (!entry) throw new Refused('no such spell: ' + name);
   guardProto(entry.proto, v, name);
-  return { shape: 'event', kind: name, prof: v.prof, args: args };
+  return { shape: 'event', kind: name, prof: v.prof, M: v.M || null, args: args };
 }
 const capName = s => s.charAt(0).toUpperCase() + s.slice(1);
 function spellOf(name) {
@@ -322,7 +333,8 @@ class World {
     const entry = CATALOG[ev.kind];
     if (!entry) throw new Refused('unknown event: ' + ev.kind);
     if (this.plot.burned) throw new Refused('burned');
-    const ctx = { prof: ev.prof, dials: dials(ev.prof), plot: this.plot, plant: this.plant, element: this.element };
+    const ctx = { prof: ev.prof, M: ev.M || null, dials: dials(ev.prof, ev.M || null),
+                  plot: this.plot, plant: this.plant, element: this.element };
     (entry.args || []).forEach((k, i) => { ctx[k] = ev.args[i]; });
     if (entry.need && !this[entry.need]) throw new Refused('no target');
     for (const st of entry.steps) this._step(st, ctx);
@@ -340,7 +352,8 @@ class World {
       case 'not': if (getPath(ctx, st[1])) throw new Refused(st[2]); return;
       case 'payload>0': if (!(ctx.payload > 0)) throw new Refused(st[1]); return;
       case 'kindOf': {
-        // 世界是数据：按调参在 KINDS 里找唯一匹配的物品（类型由公式决定，不由名字决定）
+        // 世界是数据：按参数在 KINDS 里找唯一匹配的物品（类型由公式决定，不由名字决定）
+        if (!ctx.M) throw new Refused('no measure');   // 几何 / 谱参数必须从墨迹测量来
         const m = matches(ctx.dials);
         if (m.length === 0) throw new Refused(st[1]);
         if (m.length > 1) throw new Refused(st[2]);
@@ -403,6 +416,16 @@ const V = {
   三瓣三圈: ST.parsePretty('Rep(3, Nest(Seal(Loop), Seal(Nest(2, Loop)) ⊗ Seal(Loop)))'),
 };
 const E = name => ev(V[name]);
+// v1.4：从夹具墨迹构造带测量的值（参数 = 拓扑 + 几何 + 谱 + 物质 + 材质）
+function inkVal(name) {
+  const c = cases.find(x => x[0] === name) || cases.find(x => x[0].includes(name));
+  if (!c) throw new Error('no fixture: ' + name);
+  const M = F.measureInk(c[1]);
+  const r = parseSigil(c[1], M);
+  const prof = ST.prof(r.term);
+  return { shape: 'sigil', term: r.term, prof, M, dials: dials(prof, M) };
+}
+const iv = name => P.lit(inkVal(name));   // 把带测量的值当程序层字面量
 
 console.log('== A. 墨迹 → 图式项 → 值：prof == 测量 ==');
 {
@@ -513,38 +536,60 @@ console.log('== E. 程序层（施法动作；不可画）==');
     ST.isSigil(V.法阵) === true && ST.isSigil(P.v('x')) === false);
 }
 
-console.log('== F. 法阵 = 调参：世界是数据，物品按规格匹配（make）==');
+console.log('== F. 参数 = 测量读数：拓扑 5 + 几何 6 + 谱 9 + 物质与材质 6 ==');
 {
-  const d法阵 = dials(E('法阵').prof), d环 = dials(E('环').prof), d焰 = dials(ev(ST.port).prof);
-  check('法阵 = 满刻度：五个参数全 1.00（rings / flow / depth / fold / seal）',
+  const v法阵 = inkVal('法阵'), v环 = inkVal('环'), v焰 = inkVal('焰'), v盘 = inkVal('盘'), v涡 = inkVal('涡');
+  const d法阵 = v法阵.dials, d环 = v环.dials, d焰 = v焰.dials;
+  check('法阵 = 拓扑满刻度：rings / flow / depth / fold / seal 全 1.00',
     ['rings', 'flow', 'depth', 'fold', 'seal'].every(k => Math.abs(d法阵[k] - 1) < 1e-12));
-  check('焰（—）= (0, 1/8, 0, 0, 0)：一条开放笔',
-    d焰.rings === 0 && Math.abs(d焰.flow - 0.125) < 1e-12 && d焰.depth === 0 && d焰.fold === 0 && d焰.seal === 0);
-  check('环 = (1/3, 0, 1/3, 0, 1/3)',
-    Math.abs(d环.rings - 1 / 3) < 1e-12 && d环.flow === 0 && d环.fold === 0 && Math.abs(d环.seal - 1 / 3) < 1e-12);
-  check('按调参解析物品（不带名字）：— → fire，环 → ice，三瓣 → crystal，羽流 → wind，双子 → stone',
-    resolve(d焰) === 'fire' && resolve(d环) === 'ice' &&
-    resolve(dials(E('三瓣').prof)) === 'crystal' && resolve(dials(E('羽流').prof)) === 'wind' &&
-    resolve(dials(E('双子').prof)) === 'stone');
-  check('法阵的调参不匹配任何物品（它是 Cradle，不是元素）→ resolve = null',
-    resolve(d法阵) === null && matches(d法阵).length === 0);
-  check('1 圈 + 8 臂（有封、有流、无折）→ 无匹配 → resolve = null',
-    resolve(dials(E('一圈八臂').prof)) === null);
-  const c = LIB.make(ev(ST.port), 0.6);
-  check('make(—, 0.6) → 事件 Make（不带名字）', c.shape === 'event' && c.kind === 'Make');
+  check('参数向量 26 维：拓扑 5 + 几何 6 + 谱 9 + 物质 3 + 材质 3',
+    Object.keys(d法阵).length === 26 &&
+    ['fill', 'bend', 'spin', 'stretch', 'spread', 'drift', 'cont', 'h1', 'h8',
+     'crystal', 'plasma', 'fluid', 'heat', 'bond', 'seed'].every(k => typeof d法阵[k] === 'number'));
+  check('没有墨迹测量 ⇒ 只有拓扑 5 维（dials(prof) 没有 fill / h3）',
+    Object.keys(dials(E('法阵').prof)).length === 5 && dials(E('法阵').prof).fill === undefined);
+  check('盘 / 涡 / 焰 的拓扑五维完全相同（0, 1/8, 0, 0, 0）—— 旧 5 参数分不开',
+    [v盘, v涡, v焰].every(v => ['rings', 'flow', 'depth', 'fold', 'seal'].every(k => Math.abs(v.dials[k] - d焰[k]) < 1e-12)));
+  check('几何分开它们：焰 fill 1.00 · bend 0.88 · cont 0.01；盘 fill 1.00 · bend 0.71；涡 fill 0.21 · bend 0.73 · cont 0.55',
+    Math.abs(d焰.fill - 1) < 1e-9 && d焰.bend > 0.85 && d焰.cont < 0.05 &&
+    Math.abs(v盘.dials.fill - 1) < 1e-9 && v盘.dials.bend < 0.8 &&
+    v涡.dials.fill < 0.3 && v涡.dials.cont > 0.4);
+  check('按参数解析物品（不带名字）：焰→fire、盘→clay、涡→mist、羽流→wind、环→ice、三瓣/椭圆→crystal、双子→stone',
+    resolve(d焰) === 'fire' && resolve(v盘.dials) === 'clay' && resolve(v涡.dials) === 'mist' &&
+    resolve(inkVal('羽流').dials) === 'wind' && resolve(d环) === 'ice' &&
+    resolve(inkVal('三瓣').dials) === 'crystal' && resolve(inkVal('椭圆').dials) === 'crystal' &&
+    resolve(inkVal('双子').dials) === 'stone');
+  check('法阵 / 1 圈 + 8 臂 不匹配任何物品 → resolve = null',
+    resolve(d法阵) === null && resolve(inkVal('1圈+8臂').dials) === null);
+  check('谱分开三瓣与椭圆：三瓣 h3 0.375（h6 0.093）、椭圆 h2 0.344（h4 0.081）',
+    inkVal('三瓣').dials.h3 > 0.3 && inkVal('三瓣').dials.h6 > 0.05 &&
+    inkVal('椭圆').dials.h2 > 0.3 && inkVal('椭圆').dials.h4 > 0.05);
+  check('谱读法阵的 8 折：h8 0.264、其余低（整条谱，不是只取 argmax）',
+    d法阵.h8 > 0.2 && d法阵.h3 < 0.05 && d法阵.h4 < 0.05);
+  check('stretch 读羽流（3.10 → 0.512）；spin 带符号（羽流手性 −1 → −0.287，焰 +0.885）',
+    inkVal('羽流').dials.stretch > 0.4 && inkVal('羽流').dials.spin < 0 && d焰.spin > 0.8);
+
+  const c = LIB.make(v焰, 0.6);
+  check('make(焰, 0.6) → 事件 Make（不带名字）', c.shape === 'event' && c.kind === 'Make');
   const W = new World();
-  const r = run(ev(P.call('make', ST.port, P.lit(0.6))), W);
-  check('空地块 make(—, 0.6) → fire（heat 0.94 / bond 0.10 / fuel 0.6）',
+  const r = run(ev(P.call('make', iv('焰'), P.lit(0.6))), W);
+  check('空地块 make(焰, 0.6) → fire（heat 0.94 / bond 0.10 / fuel 0.6）',
     r[0].ok && r[0].result.kind === 'fire' && W.element && W.element.kind === 'fire' &&
     W.element.heat === 0.94 && W.element.bond === 0.10 && W.element.fuel === 0.6);
   const W2 = new World();
-  const r2 = run(ev(P.call('make', V.环, P.lit(0.6))), W2);
-  check('make(环, 0.6) → ice（heat 0.25 / bond 0.85）',
-    r2[0].ok && W2.element.kind === 'ice' && W2.element.heat === 0.25 && W2.element.bond === 0.85);
-  check('make(法阵, 0.6) → no kind（调参不匹配任何物品）',
-    run(ev(P.call('make', V.法阵, P.lit(0.6))), new World())[0].code === 'no kind');
-  check('同地块再 make → occupied', run(ev(P.call('make', ST.port, P.lit(0.6))), W)[0].code === 'occupied');
-  check('荷 0 → no payload', run(ev(P.call('make', ST.port, P.lit(0))), new World())[0].code === 'no payload');
+  const r2 = run(ev(P.call('make', iv('盘'), P.lit(0.6))), W2);
+  check('make(盘, 0.6) → clay（heat 0.45 / bond 0.70）',
+    r2[0].ok && W2.element.kind === 'clay' && W2.element.heat === 0.45 && W2.element.bond === 0.70);
+  const W2b = new World();
+  const r2b = run(ev(P.call('make', iv('涡'), P.lit(0.6))), W2b);
+  check('make(涡, 0.6) → mist（heat 0.30 / bond 0.30）',
+    r2b[0].ok && W2b.element.kind === 'mist' && W2b.element.heat === 0.30 && W2b.element.bond === 0.30);
+  check('make(法阵, 0.6) → no kind（参数不匹配任何物品）',
+    run(ev(P.call('make', iv('法阵'), P.lit(0.6))), new World())[0].code === 'no kind');
+  check('没有墨迹测量的图式值 make → no measure（几何与谱必须从墨迹来）',
+    run(ev(P.call('make', ST.port, P.lit(0.6))), new World())[0].code === 'no measure');
+  check('同地块再 make → occupied', run(ev(P.call('make', iv('焰'), P.lit(0.6))), W)[0].code === 'occupied');
+  check('荷 0 → no payload', run(ev(P.call('make', iv('焰'), P.lit(0))), new World())[0].code === 'no payload');
   check('let 焰 = — in make(焰, 0.6) → 程序层同一件事',
     ev(P.let('焰', ST.port, P.call('make', P.v('焰'), P.lit(0.6)))).kind === 'Make');
 
@@ -552,22 +597,22 @@ console.log('== F. 法阵 = 调参：世界是数据，物品按规格匹配（m
   KINDS.tide = { when: L.and(L.atom('flow', '>=', 0.5), L.atom('fold', '=', 0), L.atom('seal', '>', 0)),
                  init: { heat: 0.40, bond: 0.70 } };
   const W3 = new World();
-  const r3 = run(ev(P.call('make', V.一圈八臂, P.lit(0.6))), W3);
+  const r3 = run(ev(P.call('make', iv('1圈+8臂'), P.lit(0.6))), W3);
   check('加一行 KINDS.tide（无函数）→ 1 圈 + 8 臂 解析为 tide（heat 0.40）',
-    resolve(dials(E('一圈八臂').prof)) === 'tide' && r3[0].ok && W3.element.kind === 'tide' && W3.element.heat === 0.40);
+    resolve(inkVal('1圈+8臂').dials) === 'tide' && r3[0].ok && W3.element.kind === 'tide' && W3.element.heat === 0.40);
   delete KINDS.tide;
 
   // 规格重叠：两个物品都匹配 → ambiguous（不猜）
-  KINDS.spark = { when: L.atom('flow', '>', 0), init: { heat: 0.5, bond: 0.5 } };
-  check('加一行重叠规格 KINDS.spark → make(—, 0.6) → ambiguous',
-    run(ev(P.call('make', ST.port, P.lit(0.6))), new World())[0].code === 'ambiguous');
+  KINDS.spark = { when: L.and(L.atom('flow', '>', 0), L.atom('fill', '<', 0.3)), init: { heat: 0.5, bond: 0.5 } };
+  check('加一行重叠规格 KINDS.spark（按几何 fill<0.3）→ make(涡, 0.6) → ambiguous',
+    run(ev(P.call('make', iv('涡'), P.lit(0.6))), new World())[0].code === 'ambiguous');
   delete KINDS.spark;
 
   const Wb = new World();
   run(ev(P.call('generate', V.法阵)), Wb);
   run(ev(P.call('destroy', V.环, P.lit(0.6))), Wb);
   check('burned 后 make → burned',
-    run(ev(P.call('make', ST.port, P.lit(0.6))), Wb)[0].code === 'burned');
+    run(ev(P.call('make', iv('焰'), P.lit(0.6))), Wb)[0].code === 'burned');
 }
 
 console.log('== G. 名录是数据：加一个法术 = 加一行 ==');
@@ -597,9 +642,9 @@ console.log('== G. 名录是数据：加一个法术 = 加一行 ==');
   delete CATALOG.Blight;
 }
 
-console.log('== H. 逻辑语句：公式写在法阵上（协议 / 物品规格 / if）==');
+console.log('== H. 逻辑语句：公式写在调参上（协议 / 物品规格 / if）==');
 {
-  const d = v => dials(v.prof);
+  const d = v => v.dials;
   const Q_or = L.or(L.atom('fold', '>=', 0.375), L.atom('flow', '>=', 0.5));
   const Q_not = L.not(L.atom('flow', '>=', 0.25));
   check('Cradle 是公式：法阵真、环假',
@@ -611,21 +656,24 @@ console.log('== H. 逻辑语句：公式写在法阵上（协议 / 物品规格 
     sat(Q_or, d(E('三瓣'))) && sat(Q_or, d(E('羽流'))) && !sat(Q_or, d(E('环'))));
   check('¬：¬(flow ≥ 1/4) —— 环真、法阵假',
     sat(Q_not, d(E('环'))) && !sat(Q_not, d(E('法阵'))));
-  check('物品规格就是公式：holds(—, KINDS.fire.when) 真，holds(法阵, KINDS.fire.when) 假',
-    sat(KINDS.fire.when, d(ev(ST.port))) === true && sat(KINDS.fire.when, d(E('法阵'))) === false);
+  check('物品规格就是公式：holds(焰, KINDS.fire.when) 真，holds(法阵, KINDS.fire.when) 假',
+    sat(KINDS.fire.when, d(inkVal('焰'))) === true && sat(KINDS.fire.when, d(inkVal('法阵'))) === false);
+  check('谱也是公式：h8 ≥ 0.2 —— 法阵真、环假；h3 ≥ 0.3 —— 三瓣真、椭圆假',
+    sat(L.atom('h8', '>=', 0.2), d(inkVal('法阵'))) && !sat(L.atom('h8', '>=', 0.2), d(inkVal('环'))) &&
+    sat(L.atom('h3', '>=', 0.3), d(inkVal('三瓣'))) && !sat(L.atom('h3', '>=', 0.3), d(inkVal('椭圆'))));
   const genOrMan = v => P.let('v', v, P.if(Q.holds('v', PROTOS.Cradle), P.call('generate', P.v('v')), P.call('manifest', P.v('v'))));
   check('if holds(v, Cradle) then generate(v) else manifest(v)：法阵 → 事件 Generate',
     ev(genOrMan(V.法阵)).shape === 'event' && ev(genOrMan(V.法阵)).kind === 'Generate');
   check('同一程序换成环 → manifest（场，不写世界）', ev(genOrMan(V.环)).shape === 'field');
-  const fireOrMan = P.let('v', ST.port, P.if(Q.holds('v', KINDS.fire.when), P.call('make', P.v('v'), P.lit(0.6)), P.call('manifest', P.v('v'))));
-  check('if holds(v, KINDS.fire.when) then make(v, 0.6) else manifest(v)：— → 事件 Make',
-    ev(fireOrMan).shape === 'event' && ev(fireOrMan).kind === 'Make');
+  const fireOrMan = v => P.let('v', v, P.if(Q.holds('v', KINDS.fire.when), P.call('make', P.v('v'), P.lit(0.6)), P.call('manifest', P.v('v'))));
+  check('if holds(v, KINDS.fire.when) then make(v, 0.6) else manifest(v)：焰 → 事件 Make',
+    ev(fireOrMan(iv('焰'))).shape === 'event' && ev(fireOrMan(iv('焰'))).kind === 'Make');
   const W = new World();
-  const r = run(ev(fireOrMan), W);
+  const r = run(ev(fireOrMan(iv('焰'))), W);
   check('这条 if 在世界里 → fire', r[0].ok && W.element.kind === 'fire');
   const anyOf = v => P.let('v', v, P.if(Q.or(Q.holds('v', PROTOS.Cradle), Q.holds('v', KINDS.fire.when)), P.lit(1), P.lit(0)));
-  check('∨：holds(v, Cradle) ∨ holds(v, KINDS.fire.when) 对 — 与法阵都真',
-    ev(anyOf(ST.port)) === 1 && ev(anyOf(V.法阵)) === 1 && ev(anyOf(V.环)) === 0);
+  check('∨：holds(v, Cradle) ∨ holds(v, KINDS.fire.when) 对 焰 与 法阵都真、环假',
+    ev(anyOf(iv('焰'))) === 1 && ev(anyOf(V.法阵)) === 1 && ev(anyOf(V.环)) === 0);
   const notCradle = v => P.let('v', v, P.if(Q.not(Q.holds('v', PROTOS.Cradle)), P.call('manifest', P.v('v')), P.call('generate', P.v('v'))));
   check('¬：if ¬holds(v, Cradle) then manifest else generate —— 环走 manifest、法阵走 generate',
     ev(notCradle(V.环)).shape === 'field' && ev(notCradle(V.法阵)).kind === 'Generate');

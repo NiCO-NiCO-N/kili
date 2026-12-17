@@ -3,7 +3,7 @@
 // 输入：墨迹（与 index.html 里同一批预设生成器）+ measureInk 的读数；
 // 输出：语法树（Loop / Port / Nest / Rep / Fill / Flip）、能力计数 C / P / A、
 //       能力集合 caps ⊆ {Manifest, Generate}、lowering 摘要。
-// 金标：九预设 + 16 条变体（与 sigil_probe 同一套）+ 1 条边界（两并排圆 + 两臂）= 26 条逐项对齐；
+// 金标：9 条夹具墨迹 + 16 条变体（与 sigil_probe 同一套）+ 1 条边界（两并排圆 + 两臂）= 26 条逐项对齐；
 //       与 index.html 的 sigilCaps / generateCharter 是同一套计数（同一段字符串抠出来）。
 // 用法：node tools/sigil_parse.js
 const fs = require('fs');
@@ -40,7 +40,7 @@ function grabConst(name) {
 
 const NAMES = ['clamp', 'sm01', 'topSpec', 'cholSolve', 'resampleStroke', 'measureInk',
   'twinPts', 'ringPts', 'starPts', 'spiralPts', 'ellPts', 'discPts', 'plumePts', 'sigilPts', 'emberPts',
-  'wGrowth', 'flowerTraits', 'sigilCaps', 'generateCharter'];
+  'wGrowth', 'flowerTraits', 'sigilCaps', 'readParams', 'generateCharter'];
 const block = NAMES.map(grab).join('\n\n') + '\n\n' + grabConst('WRULES') + '\n' + grabConst('GENERATE_MIN');
 const QS = { get: k => (k === 'nl' ? '5' : k === 'jit' ? '0' : null) };
 const P = { texW: 1.0 };
@@ -174,6 +174,7 @@ function parseSigil(ink, M) {
   return {
     tree, term, C, P: Pp, N, A, S, attached,
     fillCov: M.fillCov, chir: M.chir,
+    params: F.readParams(M),
     gen: caps.ok, seal, miss, traits: caps.traits, caps, lower,
   };
 }
@@ -250,8 +251,9 @@ function noFold() {
     { pts: arc(0.54, 0, Math.PI) }, { pts: arc(0.54, Math.PI, 2 * Math.PI) }];
 }
 
-// ---------------------------------------------------------------- 金标：九预设 + 16 变体
-const presets = {
+// ---------------------------------------------------------------- 金标：9 条夹具墨迹 + 16 条变体
+// 夹具 = 测试用的墨迹输入（不是产品预设：index.html 里已经没有任何预设）。
+const fixtures = {
   '环': [{ pts: F.ringPts(0.72) }],
   '盘': [{ pts: F.discPts(0.70) }],
   '三瓣': [{ pts: F.starPts(0.68, 3) }],
@@ -265,15 +267,15 @@ const presets = {
 
 // [名字, 墨迹, 期望 { C, P, N, A, S, tree, gen, seal, miss }]
 const cases = [
-  ['环', presets['环'], { C: 1, P: 0, N: 1, A: 0, S: 1, tree: 'Seal(Loop)', gen: false, seal: true, miss: 'more strokes' }],
-  ['盘', presets['盘'], { C: 0, P: 1, N: 0, A: 0, S: 0, tree: 'Port', gen: false, seal: false, miss: 'more strokes' }],
-  ['三瓣', presets['三瓣'], { C: 1, P: 0, N: 1, A: 3, S: 1, tree: 'Rep(3, Seal(Loop))', gen: false, seal: true, miss: 'more strokes' }],
-  ['涡', presets['涡'], { C: 0, P: 1, N: 0, A: 0, S: 0, tree: 'Port', gen: false, seal: false, miss: 'more strokes' }],
-  ['椭圆', presets['椭圆'], { C: 1, P: 0, N: 1, A: 4, S: 1, tree: 'Rep(4, Seal(Loop))', gen: false, seal: true, miss: 'more strokes' }],
-  ['法阵', presets['法阵'], { C: 3, P: 8, N: 3, A: 8, S: 3, tree: 'Rep(8, Seal(Nest(3, Loop)) ⊗ Port×8)', gen: true, seal: true, miss: '' }],
-  ['羽流', presets['羽流'], { C: 0, P: 5, N: 0, A: 4, S: 0, tree: 'Rep(4, Port×5)', gen: false, seal: false, miss: 'closed rings' }],
-  ['焰', presets['焰'], { C: 0, P: 1, N: 0, A: 0, S: 0, tree: 'Port', gen: false, seal: false, miss: 'more strokes' }],
-  ['双子', presets['双子'], { C: 2, P: 0, N: 1, A: 0, S: 0, tree: 'Loop ⊗ Loop', gen: false, seal: false, miss: 'more strokes' }],
+  ['环', fixtures['环'], { C: 1, P: 0, N: 1, A: 0, S: 1, tree: 'Seal(Loop)', gen: false, seal: true, miss: 'more strokes' }],
+  ['盘', fixtures['盘'], { C: 0, P: 1, N: 0, A: 0, S: 0, tree: 'Port', gen: false, seal: false, miss: 'more strokes' }],
+  ['三瓣', fixtures['三瓣'], { C: 1, P: 0, N: 1, A: 3, S: 1, tree: 'Rep(3, Seal(Loop))', gen: false, seal: true, miss: 'more strokes' }],
+  ['涡', fixtures['涡'], { C: 0, P: 1, N: 0, A: 0, S: 0, tree: 'Port', gen: false, seal: false, miss: 'more strokes' }],
+  ['椭圆', fixtures['椭圆'], { C: 1, P: 0, N: 1, A: 4, S: 1, tree: 'Rep(4, Seal(Loop))', gen: false, seal: true, miss: 'more strokes' }],
+  ['法阵', fixtures['法阵'], { C: 3, P: 8, N: 3, A: 8, S: 3, tree: 'Rep(8, Seal(Nest(3, Loop)) ⊗ Port×8)', gen: true, seal: true, miss: '' }],
+  ['羽流', fixtures['羽流'], { C: 0, P: 5, N: 0, A: 4, S: 0, tree: 'Rep(4, Port×5)', gen: false, seal: false, miss: 'closed rings' }],
+  ['焰', fixtures['焰'], { C: 0, P: 1, N: 0, A: 0, S: 0, tree: 'Port', gen: false, seal: false, miss: 'more strokes' }],
+  ['双子', fixtures['双子'], { C: 2, P: 0, N: 1, A: 0, S: 0, tree: 'Loop ⊗ Loop', gen: false, seal: false, miss: 'more strokes' }],
 
   ['变体 3圈+8臂（基线）', sigil(3, 8), { C: 3, P: 8, N: 3, A: 8, S: 3, tree: 'Rep(8, Seal(Nest(3, Loop)) ⊗ Port×8)', gen: true, seal: true, miss: '' }],
   ['变体 2圈+3臂', sigil(2, 3), { C: 2, P: 3, N: 2, A: 3, S: 2, tree: 'Rep(3, Seal(Nest(2, Loop)) ⊗ Port×3)', gen: true, seal: true, miss: '' }],
@@ -329,4 +331,4 @@ console.log('\nparse 金标: ' + (checked - bad) + ' / ' + checked + ' ok' +
   '能力规则与 sigilCaps 同一段字符串（index.html）');
 process.exitCode = bad ? 1 : 0;
 }
-module.exports = { parseSigil, presets, cases, sigil, sideBySide, noFold, F, isClosed, contains };
+module.exports = { parseSigil, fixtures, cases, sigil, sideBySide, noFold, F, isClosed, contains };

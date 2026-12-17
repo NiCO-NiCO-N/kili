@@ -123,18 +123,14 @@
     border: 1px solid rgba(255,255,255,.8);
   }
 
-  .presets { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
-  .presets button, .btn {
+  .btn {
     font: inherit; font-size: 11.5px; padding: 6px 4px; cursor: pointer;
     color: #cfdcf5; background: rgba(127,178,255,.08);
     border: 1px solid rgba(127,178,255,.20); border-radius: 7px;
     transition: background .15s, border-color .15s, color .15s;
   }
-  .presets button:hover, .btn:hover {
+  .btn:hover {
     background: rgba(127,178,255,.18); border-color: rgba(127,178,255,.42); color: #fff;
-  }
-  .presets button.active {
-    background: rgba(127,178,255,.26); border-color: rgba(127,178,255,.62); color: #fff;
   }
   .toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 9px 0 0; }
   .toggle span { font-size: 12px; color: #c3cee4; }
@@ -321,7 +317,7 @@
   /* 手指比鼠标粗：控件要按 38–46px 的点击区重排，滑杆的把手要能被捏住。
      和上面同一组查询条件 —— 窄窗口也需要大控件（触屏笔记本、窗口拖窄时） */
   @media (max-width: 720px), (pointer: coarse) {
-    .presets button, .btn { min-height: 38px; font-size: 12.5px; padding: 8px 6px; }
+    .btn { min-height: 38px; font-size: 12.5px; padding: 8px 6px; }
     .toggle { margin-top: 12px; padding: 5px 0; }
     .toggle span { font-size: 13px; }
     .row label { font-size: 13px; }
@@ -380,18 +376,13 @@
     <h2>世界 · 生成花 <span id="genState">未点火</span></h2>
     <div class="hintline">
       <b>生成是后期魔法</b>：点火只是<b>显现</b>（场）。要让世界里长出一株花，
-      墨迹必须先是<b>完整法阵</b> —— 回路 ≥ 2 圈、开放笔 ≥ 2（多笔里至少两条不闭合的通道）、有折 ≥ 3 瓣（全测自墨迹，不点名预设），
-      然后<b>单独提交「生成」请求</b>。九预设里只有法阵过门槛；其余世界一律拒收，只有场。
+      墨迹必须先是<b>完整法阵</b> —— 回路 ≥ 2 圈、开放笔 ≥ 2（多笔里至少两条不闭合的通道）、有折 ≥ 3 瓣（全测自墨迹，不看名字），
+      然后<b>单独提交「生成」请求</b>。夹具里只有完整法阵过门槛；其余世界一律拒收，只有场。
     </div>
     <div class="rowbtns" style="grid-template-columns:1fr">
       <button class="btn" id="inkGenerate" disabled
               title="提交生成的请求（WORLD.md §4）：需完整法阵">以法阵施放 · 生成花</button>
     </div>
-  </div>
-
-  <div class="pgroup">
-    <h2>预设</h2>
-    <div class="presets" id="presets"></div>
   </div>
 
   <div class="pgroup">
@@ -403,7 +394,7 @@
       曲率×手性 → 扭转/自旋，长短轴比 → 各向异性。
       <b>热</b>也是测出来的：应力（转向率）× 结构（瓣幅）+ 浓度（填充）+ 回路，再按笔数摊薄。
       <br><br>
-      手调形态等于内置图案库。画一笔，或选上方预设（预设本身就是一笔墨迹）。
+      手调形态等于内置图案库。画一笔，然后点火。
     </div>
   </div>
 
@@ -456,11 +447,11 @@ const togglePanel = document.getElementById('togglePanel');
 const errBox = document.getElementById('err');
 const errMsg = document.getElementById('errMsg');
 
-// URL 参数：?p=预设 & 任意参数覆盖 & still=1 单帧
+// URL 参数：?ink= 示例墨迹 & 任意参数覆盖 & still=1 单帧
 const QS = new URLSearchParams(location.search);
 const STILL = QS.get('still') === '1';
 // ?cyl= 的强制值：-1 = 没强制，按墨迹的测量结果走。
-// 声明必须在 applyMeasure 之前 —— applyPreset 在启动时就调 ignite，
+// 声明必须在 applyMeasure 之前 —— ?ink= 示例墨迹在启动时就调 ignite，
 // 写到文件后面会撞 TDZ（let 还没初始化）。
 let cylForce = -1;
 // ?shw=0/1 —— 壳的位置/厚度/权重是否走 Abel 测量。默认按测量结果走。
@@ -2173,52 +2164,6 @@ const P = {
 // 因为加回去会抖动 —— 宁可稳在低档）。
 if (MOBILE) P.steps = 56;
 
-// 预设 = **预置的一笔墨迹**，不是参数包。
-// 这样整个 demo 只有一条路径：墨迹 → 测量 → 场。
-// 这里只允许给两件东西：画什么（ink）、怎么拍（exposure/bloom/cam）。
-// 形态参数一个都不许写，材质（heat）也不许写 —— 温度是反应的读数，不是设定。
-const PRESETS = {
-  '环':   { ink: () => [{ pts: ringPts(0.72) }],
-            exposure: 2.6, bloom: 1.7,
-            cam: { yaw: 0.55, pitch: 1.30, dist: 3.05 } },
-  '盘':   { ink: () => [{ pts: discPts(0.70) }],
-            exposure: 1.15, bloom: 1.5,
-            cam: { yaw: 0.72, pitch: 0.40, dist: 3.15 } },
-  '三瓣': { ink: () => [{ pts: starPts(0.68, 3) }],
-            exposure: 1.8, bloom: 1.5,
-            cam: { yaw: 0.72, pitch: 0.80, dist: 3.15 } },
-  '涡':   { ink: () => [{ pts: spiralPts(2.4, 0.72) }],
-            exposure: 1.8, bloom: 1.5,
-            cam: { yaw: 0.72, pitch: 0.26, dist: 3.15 } },
-  '椭圆': { ink: () => [{ pts: ellPts(0.82, 0.42) }],
-            exposure: 2.0, bloom: 1.6,
-            cam: { yaw: 0.72, pitch: 0.30, dist: 3.15 } },
-  '法阵': { ink: sigilPts,
-            exposure: 1.7, bloom: 1.5,
-            cam: { yaw: 0.50, pitch: 0.86, dist: 3.05 } },
-  // 「羽流」不是新图案，是**第一个能测出脊线的墨迹**。
-  // 六个既有预设全是「以原点为中心的平面图形」，没有一个有高度轴可弯 ——
-  // 所以 P5a 的脊线在 demo 里一直看不见（沙盘里只能手填 ?sp=）。
-  '羽流': { ink: plumePts,
-            exposure: 2.0, bloom: 1.8,
-            cam: { yaw: 0.30, pitch: 0.12, dist: 5.10 } },
-  // 「焰」不是新图案，是**第一个能测出「从中心连续衰减」剖面的墨迹**。
-  // 螺旋用 r ∝ u^1.5（中心密、外稀），ρ 是 0.69/0.48/0.41/0.24 的单调下降；
-  // 换成 u^1（= discPts）就是平顶 0.83/0.84/0.87/0.58。
-  // 前面七个预设没有一个的剖面是「衰减」—— 所以 P8 之后「形状」这一维
-  // 一直没东西可测。它把这维的 9 个 DCT 系数第一次变成可测量的。
-  /* 「双子」不是新图案，是**第一个能测出"两个团"的墨迹** ——
-     前面八个预设的单簇占比都是 100%，P14 的判据一次都没触发过。
-     两个半径 0.30 的环，圆心在 x=±0.40：中心距 0.80 vs 0.8·(rA+rB)=0.48 ⇒ 触发。
-     换成两个挨着的半圆就是 0.36 < 0.48 ⇒ 不触发（组内对照）。 */
-  '双子': { ink: twinPts,
-            exposure: 2.2, bloom: 1.7,
-            cam: { yaw: 0.42, pitch: 0.34, dist: 3.30 } },
-  '焰':   { ink: emberPts,
-            exposure: 1.05, bloom: 1.6,
-            cam: { yaw: 0.72, pitch: 0.30, dist: 3.15 } }
-};
-
 const SLIDERS = {
   // 只剩两个。判据：**这个量墨迹能测出来吗？**
   //   exposure —— 测不出。这是"拍多亮"，不是"场多亮"。
@@ -2253,7 +2198,6 @@ function buildUI() {
         // 手动拖曝光 = 接管：退出自动归一（否则下一次点火会被探针改回去）
         if (s.k === 'exposure') P.expW = 0;
         val.textContent = s.fmt(P[s.k]);
-        markPreset(null);
       });
       row.append(lab, val, inp);
       host.appendChild(row);
@@ -2261,14 +2205,6 @@ function buildUI() {
     }
   }
 
-  const presetHost = document.getElementById('presets');
-  for (const name of Object.keys(PRESETS)) {
-    const b = document.createElement('button');
-    b.textContent = name;
-    b.dataset.preset = name;
-    b.addEventListener('click', () => applyPreset(name));
-    presetHost.appendChild(b);
-  }
 }
 
 function syncUI() {
@@ -2278,47 +2214,6 @@ function syncUI() {
   }
   document.getElementById('autoRotate').checked = P.autoRotate;
   document.getElementById('loopSpell').checked = spell.loop;
-}
-
-function markPreset(name) {
-  document.querySelectorAll('#presets button').forEach(b => {
-    b.classList.toggle('active', b.dataset.preset === name);
-  });
-}
-
-function applyPreset(name) {
-  const p = PRESETS[name];
-  if (!p) return;
-  if (ink.mode) setInkMode(false);
-
-  // 预设 = 预置的一笔墨迹，走**同一条**测量路径。
-  // 形态参数一个都不在这里写：写了就绕过了测量，等于内置图案库。
-  clearTimeout(ink.fadeTimer);
-  document.body.classList.remove('inked');
-  ink.strokes = p.ink();
-  ink.fired = false;
-  resizeInk();
-  ignite();
-
-  // 只剩"怎么拍"允许预设指定：同一笔墨迹只能有一种温度，
-  // 因为温度是反应剧烈程度的读数，不是打光选择。
-  P.exposure = p.exposure;
-  P.expW = 1;          // 换预设 = 回到自动曝光（URL ?expw=0 / ?exposure= 在之后解析）
-  P.bloom = p.bloom;
-  if (p.cam) { cam.yaw = p.cam.yaw; cam.pitch = p.cam.pitch; cam.dist = p.cam.dist; }
-  velYaw = velPitch = 0;
-
-  syncUI();
-  markPreset(name);
-
-  // 预设是"已经画好的法阵"：点火即完成，不演一遍淡出。
-  // 手画路径保留淡出 —— 那是"看着它转化"的叙事，预设没有这个叙事。
-  clearTimeout(ink.fadeTimer);
-  document.body.classList.remove('inked');
-  ink.strokes.length = 0;
-  ink.fired = false;
-  updateInkButtons();
-  drawInk();
 }
 
 /* ---------------- 相机 ---------------- */
@@ -3799,7 +3694,6 @@ function ignite() {
   renderInkRead(M);
   updateGenUI();
   syncUI();
-  markPreset(null);
 
   // 点火后抬起视角：法阵是俯视画的，魔法要立起来才看得见。
   // 但闭合墨迹（环/盘）压扁后从平视看就是一个实心盘 —— 中心是壳的内侧，
@@ -4290,7 +4184,7 @@ function flowerTraits(M) {
    （3 圈 + 1 笔闭三瓣 = 4 笔 4 回路 0 开放笔，旧门槛会误收；见 SIGIL_LANG §3.4）。
    v9.2（P4）：封 S = SealCount（围住锚点的闭合笔数）≥ 1 ⇒ 能力集合多出 Alter / Move / Destroy
    （不是生成规则的一部分；见 sigilCaps.seal）。
-   九预设里只有法阵（3 圈 + 8 辐条 = 11 笔 / 3 回路 / 8 开放笔 / 8 瓣 / 嵌套 3）过生成门槛。 */
+   夹具里只有法阵（3 圈 + 8 辐条 = 11 笔 / 3 回路 / 8 开放笔 / 8 瓣 / 嵌套 3）过生成门槛。 */
 const GENERATE_MIN = { loops: 2, open: 2, nest: 2, petals: 3, seal: 1 };   // WORLD:
 
 /* SIGIL_LANG §3：能力集合的计数 —— C = 容器（Loop）、P = 端口（Port）、N = 嵌套（Nest）、
@@ -4311,6 +4205,36 @@ function sigilCaps(M) {
   };
 }
 
+/* v1.4：从测量读参数 —— 参数不是"数笔画"，是墨迹测出来的读数。
+   四个带（26 维）：
+     拓扑（5，单位 = 法阵 = 1）：rings / flow / depth / fold / seal
+     几何（6，[0,1]；spin 带符号）：fill / bend / spin / stretch / spread / drift
+     谱（9）：h1..h8 = 角向谱 AH[1..8]；cont = 谱的连续性
+     物质与材质（6）：crystal / plasma / fluid（相态权重，Σ=1）；heat / bond / seed
+   全是 M 的纯函数：没有名字、不读光、不读源；同一张法阵永远是同一组数。
+   没有 M（只有图式项）时只有拓扑五维 —— 几何与谱必须从墨迹测量来。 */
+function readParams(M) {
+  if (!M) return null;
+  const tr = flowerTraits(M);
+  const C = M.loops, P = Math.max(0, M.strokeCount - M.loops);
+  const bend = clamp(M.curv / 4, 0, 1);
+  const d = {
+    rings: C / 3, flow: P / 8, depth: (M.nestDepth || 0) / 3,
+    fold: tr.petals / 8, seal: (M.sealCount || 0) / 3,
+    fill: M.fillCov,
+    bend: bend,
+    spin: M.chir * bend,
+    stretch: (M.anisoRaw - 1) / (M.anisoRaw + 1),
+    spread: clamp(M.rStd / Math.max(1e-6, M.rMean), 0, 1),
+    drift: clamp(M.aim, 0, 1),
+    cont: M.cont,
+    crystal: M.phase[0], plasma: M.phase[1], fluid: M.phase[2],
+    heat: M.heat, bond: M.bond, seed: M.seed,
+  };
+  for (let m = 1; m <= 8; m++) d['h' + m] = M.AH[m];
+  return d;
+}
+
 function generateCharter(M) {
   const caps = sigilCaps(M);
   const missing = [];
@@ -4321,7 +4245,7 @@ function generateCharter(M) {
   if (!(caps.A >= GENERATE_MIN.petals))
     missing.push('折 ' + caps.A + '/' + GENERATE_MIN.petals + ' 瓣');
   // 嵌套是回路的细化（NestDepth ≤ ClosedLoops）：其余三条都齐、它单独挡住时才列出，
-  // 免得「回路 1/2 圈」旁边再重复一条「嵌套 1/2 层」。九预设的缺项清单因此不变。
+  // 免得「回路 1/2 圈」旁边再重复一条「嵌套 1/2 层」。夹具的缺项清单因此不变。
   if (missing.length === 0 && !(caps.N >= GENERATE_MIN.nest))
     missing.push('嵌套 ' + caps.N + '/' + GENERATE_MIN.nest + ' 层');
   return { ok: missing.length === 0, missing, traits: caps.traits, caps };
@@ -4346,7 +4270,8 @@ const world = {
      Generate 需 C≥2 ∧ P≥2 ∧ N≥2 ∧ A≥3；Alter / Move / Destroy 需 S≥1（封）。
    worldReceiveEvent(ev) 是接收方（WORLD.md §4.2）：只看事件 + 账本，不再读墨迹。 */
 function lowerManifest(M) {
-  return { kind: 'Manifest', event: 'FieldSpec', spectrum: M, seed: M ? M.seed : 0 };
+  // v1.4：事件带参数向量（readParams）—— 世界只认事件里的读数，不再碰墨迹。
+  return { kind: 'Manifest', event: 'FieldSpec', spectrum: M, params: readParams(M), seed: M ? M.seed : 0 };
 }
 
 function lowerSigil(M, kind, opts) {
@@ -4361,7 +4286,7 @@ function lowerSigil(M, kind, opts) {
     if (!ch.ok) return { ok: false, why: ch.missing.join('，') };
     return {
       ok: true, caps: ch.caps, traits: ch.traits,
-      ev: { kind: 'Generate', spectrum: M, seed: M.seed, payload, x, z }
+      ev: { kind: 'Generate', spectrum: M, params: readParams(M), seed: M.seed, payload, x, z }
     };
   }
   if (kind === 'Alter' || kind === 'Move' || kind === 'Destroy') {
@@ -4369,7 +4294,7 @@ function lowerSigil(M, kind, opts) {
     if (!caps.seal) return { ok: false, why: 'kind ' + kind };   // 类型错误：没有 Seal
     return {
       ok: true, caps,
-      ev: { kind, spectrum: M, seed: M.seed, payload, x, z,
+      ev: { kind, spectrum: M, params: readParams(M), seed: M.seed, payload, x, z,
             destX: opts.destX !== undefined ? opts.destX : x,
             destZ: opts.destZ !== undefined ? opts.destZ : z }
     };
@@ -5016,7 +4941,6 @@ document.getElementById('randomize').addEventListener('click', () => {
   P.exposure = 1.35 + Math.random() * 0.95;
   P.bloom = 1.25 + Math.random() * 0.55;
   syncUI();
-  markPreset(null);
 });
 
 /* 面板开合：桌面是右侧卡片，移动端是底部抽屉。只用一个状态，
@@ -5083,12 +5007,10 @@ if (QS.get('panel') === '1') {
   }
 } else if (MOBILE) setPanel(false);
 
-// 允许用 ?p=三瓣 直接进某个预设。
 // URL 只覆盖**真正测不出的**两项（曝光/辉光）+ 步数。
 // grain / core / density / heat 都是测量结果，URL 覆盖它们同样是后门 ——
 // 和面板上已经删掉的手调滑杆是一回事。
-const qp = QS.get('p');
-applyPreset(qp && PRESETS[qp] ? qp : '涡');
+// v1.4：预设已删 —— 进页面是空白的法阵，画一笔才有场（?ink= 示例墨迹仍可复现截图）。
 const IMAGE_KEYS = ['exposure', 'bloom', 'steps'];
 for (const k of IMAGE_KEYS) {
   const v = QS.get(k);
@@ -5167,11 +5089,11 @@ if (QS.get('flower') !== null && !isNaN(parseFloat(QS.get('flower')))) {
 // ?dry=1 —— 只给诊断：把地块湿度清零（R3 缺水的蔫 / 渴死，G3）。
 if (QS.get('dry') === '1') world.plot.moisture = 0;
 // ?cast=flower —— 显式提交一次「生成」请求（WORLD.md §4.3）。点火不触发它。
-// 单帧 / 画廊图：?p=法阵&cast=flower&wage=10；资格不够的墨迹 → 世界拒收（不写账本、无花）。
+// 单帧 / 画廊图：?ink=... 后 cast=flower（资格不够的墨迹 → 世界拒收，不写账本、无花）。
 if (QS.get('cast') === 'flower') castGenerate();
 // ?seal=alter|move|destroy —— P4：对已有条目的请求（需 Seal：围住锚点的闭合笔）。
 // 与 ?cast=flower 连用：先显式生成一株花，再对同一笔墨迹发一次封请求。
-// 例：?p=法阵&cast=flower&wage=2&seal=alter&pay=0.6；?seal=move&destx=0.35；?seal=destroy&pay=0.6
+// 例：?ink=...&cast=flower&wage=2&seal=alter&pay=0.6；?seal=move&destx=0.35；?seal=destroy&pay=0.6
 if (QS.get('seal') === 'alter' || QS.get('seal') === 'move' || QS.get('seal') === 'destroy') {
   const kind = QS.get('seal').charAt(0).toUpperCase() + QS.get('seal').slice(1);
   const opts = {};
@@ -5275,15 +5197,12 @@ if (QS.get('pbw') !== null && !isNaN(parseFloat(QS.get('pbw')))) {
   P.pbW = Math.max(0, Math.min(1, parseFloat(QS.get('pbw'))));
 }
 syncUI();
-markPreset(qp && PRESETS[qp] ? qp : null);
 
 // 单帧模式固定时间，画面可复现
 if (STILL) { t = parseFloat(QS.get('t') || '2.4'); P.autoRotate = false; }
 
-// 预设路径已经在 ignite() 里把读数写进去了，别在这里擦掉 ——
-// 原来无条件 renderInkRead(null)，导致一进页面就看到"画一笔"，而场其实已经点着了。
-// 判据用 lastMeasure 而不是 fired：applyPreset 末尾会把 fired 清成 false
-// （墨迹已经转化完、不该再画出来），但测量结果还在。
+// 点火路径已经在 ignite() 里把读数写进去了，别在这里擦掉（?ink= 示例墨迹会先点火）。
+// 判据用 lastMeasure 而不是 fired：墨迹淡出后 fired 会被清成 false，但测量结果还在。
 if (!ink.lastMeasure) renderInkRead(null);
 // P21.2：生成机制 UI（「世界 · 生成花」组）在 ?flower=0 / ?world=0 时整组隐藏 —— 金标逐位回 P20。
 document.body.classList.toggle('noflower', !(P.flowerW > 0.5 && P.world > 0.5));
@@ -5295,6 +5214,8 @@ resizeInk();
 // ?ink=circle|tri|spiral|ellipse —— 用合成墨迹直接点火，便于复现截图
 const qink = QS.get('ink');
 if (qink) loadInkDemo(qink);
+// v1.4：没有预设 —— 进页面就是一张空白法阵；直接进「画墨迹」模式（?ink= / 单帧除外）。
+if (!qink && !STILL) setInkMode(true);
 
 requestAnimationFrame(frame);
 </script>
