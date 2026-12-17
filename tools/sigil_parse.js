@@ -144,12 +144,62 @@ function parseSigil(ink, M) {
     }
   }
 
+  // ---- 逻辑拓扑（v1.6）：划（not）/ 交（and）/ 触（or）----
+  // 划：一条开放笔两端都在圈外、笔身进入圈内（穿过边界）→ 这个圈被划掉（否定）。
+  // 交：两个根圈区域交叠（彼此 10%–90% 的点在对方内）→ 合取。
+  // 触：两个根圈边界相接（互不进入、最近距离 < 0.06·rMean）→ 析取。
+  const slashOf = new Array(loops.length).fill(false);
+  const portUsed = new Array(ports.length).fill(false);
+  for (let i = 0; i < loops.length; i++) {
+    for (let k = 0; k < ports.length; k++) {
+      const p = ports[k];
+      if (p.degenerate) continue;
+      if (inside(p.pts[0], loops[i].pts) || inside(p.pts[p.pts.length - 1], loops[i].pts)) continue;
+      let hit = 0;
+      for (const q of p.pts) if (inside(q, loops[i].pts)) hit++;
+      if (hit / p.pts.length >= 0.15) { slashOf[i] = true; portUsed[k] = true; break; }
+    }
+  }
+  const rel = [];
+  for (let a = 0; a < roots.length; a++) for (let b = a + 1; b < roots.length; b++) {
+    const la = roots[a], lb = roots[b];
+    let fa = 0, fb = 0;
+    for (const q of la.pts) if (inside(q, lb.pts)) fa++;
+    for (const q of lb.pts) if (inside(q, la.pts)) fb++;
+    fa /= la.pts.length; fb /= lb.pts.length;
+    if (fa >= 0.10 && fb >= 0.10 && fa <= 0.90 && fb <= 0.90) rel.push([a, b, 'and']);
+    else if (fa < 0.05 && fb < 0.05) {
+      let dmin = 1e9;
+      for (const q of la.pts) { const d = distToPoly(q, lb.pts); if (d < dmin) dmin = d; }
+      if (dmin < 0.06 * rMean) rel.push([a, b, 'or']);
+    }
+  }
+  const termOfRoot = a => {
+    const l = roots[a];
+    let t = termOfLoop(l);
+    if (slashOf[loops.indexOf(l)]) t = ST.not(t);
+    return t;
+  };
+  const rootUsed = new Array(roots.length).fill(false);
+  const parts = [];
+  for (let a = 0; a < roots.length; a++) {
+    if (rootUsed[a]) continue;
+    const e = rel.find(r => !rootUsed[r[0]] && !rootUsed[r[1]] && (r[0] === a || r[1] === a));
+    rootUsed[a] = true;
+    if (e) {
+      const b = e[0] === a ? e[1] : e[0];
+      rootUsed[b] = true;
+      const ta = termOfRoot(a), tb = termOfRoot(b);
+      parts.push(e[2] === 'and' ? ST.and(ta, tb) : ST.or(ta, tb));
+    } else parts.push(termOfRoot(a));
+  }
   const caps = F.sigilCaps(M);
   const C = caps.C, Pp = caps.P, A = caps.A;
-  // 图式项（S）：根森林 ⊗ 端口森林，A≥3 时套一层 rep 读数标注
-  let term = roots.length ? termOfForest(roots) : null;
-  if (ports.length) {
-    const pt = ST.ports(ports.length);
+  // 图式项（S）：根（含逻辑连接）⊗ 剩余端口森林，A≥3 时套一层 rep 读数标注
+  let term = parts.length ? parts.reduce((x, y) => ST.tensor(x, y)) : null;
+  const leftPorts = ports.filter((p, k) => !portUsed[k]).length;
+  if (leftPorts) {
+    const pt = ST.ports(leftPorts);
     term = term ? ST.tensor(term, pt) : pt;
   }
   if (A >= 3 && term) term = ST.rep(A, term);
@@ -251,6 +301,19 @@ function noFold() {
     { pts: arc(0.54, 0, Math.PI) }, { pts: arc(0.54, Math.PI, 2 * Math.PI) }];
 }
 
+// 逻辑拓扑夹具（v1.6）：划 / 交 / 触
+function slashInk() {   // 划：一圈 + 一条穿过它的开放笔（两端在圈外、笔身入圈）→ Not(Seal(Loop))
+  return [{ pts: F.ringPts(0.60) }, { pts: line(-0.7, 0.15, 0.7, 0.15) }];
+}
+function overlapInk() { // 交：两个交叠的圈 → And(Seal(Loop), Seal(Loop))
+  const sh = (pts, dx) => pts.map(p => ({ x: p.x + dx, y: p.y }));
+  return [{ pts: sh(F.ringPts(0.50), -0.25) }, { pts: sh(F.ringPts(0.50), 0.25) }];
+}
+function tangentInk() { // 触：一大一小两个相切的圈（质心在大圈里）→ Or(Seal(Loop), Loop)
+  const sh = (pts, dx) => pts.map(p => ({ x: p.x + dx, y: p.y }));
+  return [{ pts: sh(F.ringPts(0.40), -0.40) }, { pts: sh(F.ringPts(0.30), 0.30) }];
+}
+
 // ---------------------------------------------------------------- 金标：9 条夹具墨迹 + 16 条变体
 // 夹具 = 测试用的墨迹输入（不是产品预设：index.html 里已经没有任何预设）。
 const fixtures = {
@@ -295,6 +358,10 @@ const cases = [
   ['变体 4圈圆环（有界无分化）', sigil(4, 0, { radii: [0.78, 0.54, 0.36, 0.18] }), { C: 4, P: 0, N: 4, A: 0, S: 4, tree: 'Seal(Nest(4, Loop))', gen: false, seal: true, miss: 'more strokes' }],
   // 边界（P2.5 起）：两并排圆 + 两臂 = 2 闭 + 2 开 + 4 瓣，但 N=1（无 Nest）、S=0（无 Seal）→ 生成拒收
   ['边界 两并排圆+两臂（无 Nest、无 Seal）', sideBySide(), { C: 2, P: 2, N: 1, A: 4, S: 0, tree: 'Rep(4, Loop ⊗ Loop ⊗ Port×2)', gen: false, seal: false, miss: 'rings within rings' }],
+  // 逻辑拓扑（v1.6）：划 / 交 / 触
+  ['逻辑 划（¬）', slashInk(), { C: 1, P: 1, N: 1, A: 0, S: 1, tree: 'Not(Seal(Loop))', gen: false, seal: true, miss: 'more strokes' }],
+  ['逻辑 交（∧）', overlapInk(), { C: 2, P: 0, N: 1, A: 0, S: 2, tree: 'And(Seal(Loop), Seal(Loop))', gen: false, seal: true, miss: 'more strokes' }],
+  ['逻辑 触（∨）', tangentInk(), { C: 2, P: 0, N: 1, A: 0, S: 1, tree: 'Or(Seal(Loop), Loop)', gen: false, seal: true, miss: 'more strokes' }],
 ];
 
 if (require.main === module) {
@@ -331,4 +398,4 @@ console.log('\nparse 金标: ' + (checked - bad) + ' / ' + checked + ' ok' +
   '能力规则与 sigilCaps 同一段字符串（index.html）');
 process.exitCode = bad ? 1 : 0;
 }
-module.exports = { parseSigil, fixtures, cases, sigil, sideBySide, noFold, F, isClosed, contains };
+module.exports = { parseSigil, fixtures, cases, sigil, sideBySide, noFold, slashInk, overlapInk, tangentInk, F, isClosed, contains };

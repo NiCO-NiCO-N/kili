@@ -1,12 +1,16 @@
-// SIGIL_CORE.md v1.5 参考实现：图式项 → 值 → 参数（测量读数）→ 协议 / 相态 → 事件 → 世界
+// SIGIL_CORE.md v1.6 参考实现：图式项 → 值 → 参数（测量读数）→ 协议 / 相态 → 事件 → 世界
 //
-// 三层语法（v1.1 的对应原则）：
+// 三层语法（v1.1 的对应原则；v1.6 逻辑进图式层）：
 //   图式项 S（可画，唯一对应墨迹；构造子见 sigil_term.js）：
 //     ○ loop | ◎ sealed | — port | S ⊗ S | nest(ring, S) | rep(m, S)
+//     | not(A) 划（一条穿圈的开放笔）| and(A, B) 交（两圈区域交叠）| or(A, B) 触（两圈边界相接）
 //     墨迹上没有变量、没有 λ、没有「封包装」；封是某一圈的性质（围住锚点）。
 //   程序项 P（施法层，不可画；是施法者的动作，不在墨迹上）：
 //     x | λx. P | P P | let x = P in P | if Q then P else P | f(P,…,P) | 字面量；图式项 S 是 P 的子集。
 //   逻辑 Q（程序层的条件）：holds(x, 公式) | Q ∧ Q | Q ∨ Q | ¬Q —— 公式写在读数上。
+//   v1.6：图式项 S 本身也能当公式读（satTerm）：原子 = 任意图 P，v ⊒ prof(P)（五个拓扑读数逐项 ≥）；
+//     not/and/or 就是 ¬ ∧ ∨。所以 holds(x, Seal(Loop)) 与 holds(x, atom('seal','>=',1/3) ∧ …) 是同一件事；
+//     协议（guardProto）也接受图式项 —— 划 / 交 / 触 画在墨迹上，就是在写条件。
 // 值：sigil（图式项 + 读数 + 参数）/ field / event / closure；带墨迹测量的值还带 M（Measure）
 // 参数（dials）：26 维，全是测量 M 的纯函数 —— 拓扑 5（rings/flow/depth/fold/seal，法阵 = 满刻度）
 //   + 相态 5（heat/bond/crystal/plasma/fluid）+ 形态 16（fill/bend/spin/stretch/spread/drift + h1..h8 + cont + seed）；
@@ -19,10 +23,11 @@
 //   temper(v, pay)：state = base + pay·(phase(v) − base) —— 把地块的基底相态按荷拉向法阵的相态；
 //   元素 = 这 5 个连续数（物质 × 相），不是名字；同一张法阵在不同基底上结果不同（环不代表任何东西）。
 // 求值是纯的；效果只发生在 run() 里（把事件交给 World.receive）。
-// 金标：① 26 条墨迹 → 图式项 → prof == measureInk（C/P/N/A/S）
-//       ② 26 条可画（封对包含向上封闭） ③ 26 条 pretty ↔ 项互逆
+// 金标：① 29 条墨迹 → 图式项 → prof == measureInk（C/P/N/A/S）
+//       ② 29 条可画（封对包含向上封闭） ③ 29 条 pretty ↔ 项互逆
 //       ④ 组合子定律（含 S 可 > N） ⑤ 协议守卫（公式） ⑥ 世界规则 ⑦ 程序层抽象
 //       ⑧ 参数：dials(prof, M) / phaseOf / temperState / temper（无测量 → no measure） ⑨ 逻辑语句：sat / guardFormula / if
+//       ⑩ 逻辑拓扑：图式项当公式（satTerm / guardTerm；划 ¬ 交 ∧ 触 ∨）
 // 用法：node tools/sigil_core.js
 'use strict';
 const { parseSigil, cases, F } = require('./sigil_parse.js');
@@ -134,6 +139,7 @@ const L = {
   not: (x, code) => ({ op: 'not', x, code: code || null }),
 };
 function sat(f, d) {
+  if (ST.isSigil(f)) return satTerm(f, d);   // v1.6：图式项本身也是公式（划 / 交 / 触）
   switch (f.op) {
     case 'atom': return CMP[f.cmp](d[f.d], f.k);
     case 'and': return f.xs.every(x => sat(x, d));
@@ -144,6 +150,7 @@ function sat(f, d) {
 }
 // 守卫：公式里第一个不成立的原子 → 它的拒收码（次序 = 公式里写的次序）
 function guardFormula(f, d, name) {
+  if (ST.isSigil(f)) return guardTerm(f, d, name);   // 图式项当协议：拒收码 = 第一个不成立的图
   switch (f.op) {
     case 'atom': return sat(f, d) ? null : (f.code || 'not satisfied').replace('{name}', name);
     case 'and': {
@@ -156,6 +163,44 @@ function guardFormula(f, d, name) {
     }
     case 'not': return guardFormula(f.x, d, name) === null ? (f.code || 'not satisfied').replace('{name}', name) : null;
     default: throw new Error('bad formula: ' + f.op);
+  }
+}
+
+// ---------------------------------------------------------------- 逻辑拓扑（v1.6）：图式项 = 公式
+// 原子 = 任意图 P（样本）：v ⊒ prof(P) —— 五个拓扑读数逐项 ≥（v 的能力至少盖住 P）。
+//   Seal(Loop) 真 ⇔ 有圈且封；Rep(3, Seal(Loop)) 真 ⇔ 圈、封、折数 ≥ 3；
+//   Loop ⊗ Loop 真 ⇔ C ≥ 2（不要求嵌套）；Port×2 真 ⇔ P ≥ 2。
+// 划 not(A) = ¬A；交 and(A, B) = A ∧ B；触 or(A, B) = A ∨ B（与 L 公式的 not/and/or 同一套语义）。
+const PROF_DIAL = { C: 'rings', P: 'flow', N: 'depth', A: 'fold', S: 'seal' };
+function satTerm(t, d) {
+  switch (t.op) {
+    case 'not': return !satTerm(t.a, d);
+    case 'and': return satTerm(t.a, d) && satTerm(t.b, d);
+    case 'or': return satTerm(t.a, d) || satTerm(t.b, d);
+    default: {
+      const p = ST.prof(t);
+      for (const k of Object.keys(PROF_DIAL)) {
+        const v = d[PROF_DIAL[k]];
+        if (v === undefined) throw new Error('satTerm: no dial ' + PROF_DIAL[k]);
+        if (!(v + EPS >= p[k] / FULL[PROF_DIAL[k]])) return false;
+      }
+      return true;
+    }
+  }
+}
+// 守卫：第一个不成立的图（按写的次序）；拒收码 'not satisfied: <pretty>'
+function guardTerm(t, d, name) {
+  switch (t.op) {
+    case 'not': return satTerm(t.a, d) ? 'not satisfied: ' + ST.pretty(t) : null;
+    case 'and': {
+      for (const x of [t.a, t.b]) { const r = guardTerm(x, d, name); if (r) return r; }
+      return null;
+    }
+    case 'or': {
+      for (const x of [t.a, t.b]) if (guardTerm(x, d, name) === null) return null;
+      return guardTerm(t.a, d, name);
+    }
+    default: return satTerm(t, d) ? null : 'not satisfied: ' + ST.pretty(t);
   }
 }
 
@@ -448,9 +493,9 @@ console.log('== A. 墨迹 → 图式项 → 值：prof == 测量 ==');
     if (back && ST.pretty(back) === r.tree && JSON.stringify(back) === JSON.stringify(r.term)) rt++;
     else console.log('  [FAIL] ' + name + '  pretty 与项不互逆：' + r.tree);
   }
-  check('26 条墨迹 → 图式项 → 值：prof == 测量（' + match + '/' + total + '）', match === total && total === 26);
-  check('26 条图式项都可画（封对包含向上封闭：' + wf + '/' + total + '）', wf === total && total === 26);
-  check('26 条 pretty ↔ 项互逆（tree 是项的打印，不是第二套语法：' + rt + '/' + total + '）', rt === total && total === 26);
+  check('29 条墨迹 → 图式项 → 值：prof == 测量（' + match + '/' + total + '）', match === total && total === 29);
+  check('29 条图式项都可画（封对包含向上封闭：' + wf + '/' + total + '）', wf === total && total === 29);
+  check('29 条 pretty ↔ 项互逆（tree 是项的打印，不是第二套语法：' + rt + '/' + total + '）', rt === total && total === 29);
 }
 
 console.log('== B. 组合子定律（图式项）==');
@@ -686,6 +731,63 @@ console.log('== H. 逻辑语句：公式写在读数上（协议 / 相态 / if�
   const notCradle = v => P.let('v', v, P.if(Q.not(Q.holds('v', PROTOS.Cradle)), P.call('manifest', P.v('v')), P.call('generate', P.v('v'))));
   check('¬：if ¬holds(v, Cradle) then manifest else generate —— 环走 manifest、法阵走 generate',
     ev(notCradle(V.环)).shape === 'field' && ev(notCradle(V.法阵)).kind === 'Generate');
+}
+
+console.log('== I. 逻辑拓扑：图式项本身是公式（划 ¬ / 交 ∧ / 触 ∨）==');
+{
+  const d = v => v.dials;
+  const NOT_SEAL = ST.not(ST.sealed);                       // 划：一条穿圈的开放笔
+  const AND = ST.and(ST.sealed, ST.rep(3, ST.sealed));      // 交：Seal(Loop) ∧ Rep(3, Seal(Loop))
+  const OR = ST.or(ST.sealed, ST.rep(3, ST.sealed));        // 触：Seal(Loop) ∨ Rep(3, Seal(Loop))
+  // —— 原子 = 图样本：v ⊒ prof(P)，五个拓扑读数逐项 ≥ ——
+  check('原子 = 图样本：Seal(Loop) 真 ⇔ rings≥1/3 ∧ seal≥1/3（法阵 / 环真、盘假）',
+    satTerm(ST.sealed, d(E('法阵'))) === true && satTerm(ST.sealed, d(E('环'))) === true &&
+    satTerm(ST.sealed, d(E('盘'))) === false);
+  check('原子与 L 公式是同一件事：29 条夹具上 satTerm(Seal(Loop)) == sat(rings≥1/3 ∧ seal≥1/3)',
+    cases.every(c => {
+      const v = inkVal(c[0]), dd = d(v);
+      return satTerm(ST.sealed, dd) === sat(L.and(L.atom('rings', '>=', 1 / 3), L.atom('seal', '>=', 1 / 3)), dd);
+    }));
+  check('原子读整张谱之外的结构：Rep(3, Seal(Loop)) 真 ⇔ 圈、封、折数 ≥ 3（三瓣真、环假）',
+    satTerm(ST.rep(3, ST.sealed), d(E('三瓣'))) === true && satTerm(ST.rep(3, ST.sealed), d(E('环'))) === false &&
+    satTerm(ST.tensor(ST.loop, ST.loop), d(E('双子'))) === true && satTerm(ST.tensor(ST.loop, ST.loop), d(E('环'))) === false);
+  // —— 划 ¬ ——
+  check('划 ¬：Not(Seal(Loop)) 对 环 假（有封）、对 羽流 真（无圈无封）、对 法阵 假',
+    sat(NOT_SEAL, d(E('环'))) === false && sat(NOT_SEAL, d(E('羽流'))) === true && sat(NOT_SEAL, d(E('法阵'))) === false);
+  check('划的读数：prof(Not(Seal(Loop))) = C1 P1 N1 A0 S1（多一条开放笔，其余不变）',
+    profStr(ev(ST.not(ST.sealed)).prof) === 'C1 P1 N1 A0 S1');
+  // —— 交 ∧ / 触 ∨ ——
+  check('交 ∧：And(Seal(Loop), Rep(3, Seal(Loop))) 对 三瓣 / 法阵 真，对 环 假（缺第二项）',
+    sat(AND, d(E('三瓣'))) === true && sat(AND, d(E('法阵'))) === true && sat(AND, d(E('环'))) === false);
+  check('触 ∨：Or(Seal(Loop), Rep(3, Seal(Loop))) 对 环 / 三瓣 真，对 羽流 假（两项都假）',
+    sat(OR, d(E('环'))) === true && sat(OR, d(E('三瓣'))) === true && sat(OR, d(E('羽流'))) === false);
+  check('交 / 触的读数与 ⊗ 同：And(Seal(Loop), Rep(3, Seal(Loop))) = C2 P0 N1 A3 S2；Or(Seal(Loop), Loop) = C2 P0 N1 A0 S1',
+    profStr(ev(AND).prof) === 'C2 P0 N1 A3 S2' && profStr(ev(ST.or(ST.sealed, ST.loop)).prof) === 'C2 P0 N1 A0 S1');
+  // —— 协议：guardProto 接受图式项 ——
+  check('协议 = 图式项：guardProto(Seal(Loop), 环) 通过；guardProto(Seal(Loop), 羽流) → not satisfied: Seal(Loop)',
+    refuseOf(() => guardProto(ST.sealed, E('环'))) === null &&
+    refuseOf(() => guardProto(ST.sealed, E('羽流'))) === 'not satisfied: Seal(Loop)');
+  check('交的拒收码 = 第一个不成立的图：guardProto(And(…), 环) → not satisfied: Rep(3, Seal(Loop))',
+    refuseOf(() => guardProto(AND, E('环'))) === 'not satisfied: Rep(3, Seal(Loop))' &&
+    refuseOf(() => guardProto(OR, E('环'))) === null);
+  // —— 程序层：if holds(v, 图式项) ——
+  const notSealOrWard = v => P.let('v', P.lit(v), P.if(Q.holds('v', NOT_SEAL), P.call('manifest', P.v('v')), P.call('ward', P.v('v'))));
+  check('if holds(v, Not(Seal(Loop))) then manifest(v) else ward(v)：羽流 → 场；环 → 事件 Ward',
+    ev(notSealOrWard(E('羽流'))).shape === 'field' && ev(notSealOrWard(E('环'))).kind === 'Ward');
+  const andOrWard = v => P.let('v', P.lit(v), P.if(Q.holds('v', AND), P.call('ward', P.v('v')), P.call('manifest', P.v('v'))));
+  check('if holds(v, And(Seal(Loop), Rep(3, Seal(Loop)))) then ward(v) else manifest(v)：三瓣 → Ward；环 → 场',
+    ev(andOrWard(E('三瓣'))).kind === 'Ward' && ev(andOrWard(E('环'))).shape === 'field');
+  // —— 可画性：逻辑构造子也要求它的内层有圈 ——
+  check('not(port) 不可画：not needs a loop；and(sealed, port) 不可画：and needs two loops',
+    refuseOf(() => ev(ST.not(ST.port))) === 'unrealizable: not needs a loop' &&
+    refuseOf(() => ev(ST.and(ST.sealed, ST.port))) === 'unrealizable: and needs two loops' &&
+    refuseOf(() => ev(ST.or(ST.port, ST.sealed))) === 'unrealizable: or needs two loops');
+  // —— 墨迹 → 项：三个逻辑夹具解析出的就是 not / and / or ——
+  check('墨迹夹具：划 → Not(Seal(Loop))、交 → And(Seal(Loop), Seal(Loop))、触 → Or(Seal(Loop), Loop)',
+    inkVal('划').term.op === 'not' && inkVal('交').term.op === 'and' && inkVal('触').term.op === 'or' &&
+    ST.pretty(inkVal('划').term) === 'Not(Seal(Loop))' &&
+    ST.pretty(inkVal('交').term) === 'And(Seal(Loop), Seal(Loop))' &&
+    ST.pretty(inkVal('触').term) === 'Or(Seal(Loop), Loop)');
 }
 
 console.log('');

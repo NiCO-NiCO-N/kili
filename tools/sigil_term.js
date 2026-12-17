@@ -7,7 +7,12 @@
 //       | S ⊗ S        tensor  同一层的并置（兄弟：谁也不包含谁；可以相交）
 //       | nest(r, S)   nest    r ∈ {○, ◎}：在 S 外面加一圈（r 自己是不是封）
 //       | rep(m, S)    rep     角向占优阶读数标注（m 由角向谱量出；不是复制）
+//       | not(A)       not     划：一条开放笔穿过 A 的圈（两端在外、笔身入圈）→ 否定
+//       | and(A, B)    and     交：两个圈的区域交叠（互不包含、彼此 10%–90% 在对方内）→ 合取
+//       | or(A, B)     or      触：两个圈的边界相接（互不进入、最近距离 < 0.06·rMean）→ 析取
 //
+// 逻辑构造子是 v1.6 加进图式层的：图式项本身可当公式读（sigil_core.js 的 satTerm）——
+//   原子 = 任意图 P（样本）：v ⊒ prof(P)（五个拓扑读数逐项 ≥）；not/and/or 按 ∧ ∨ ¬ 组合。
 // 没有 dot（零长笔不是闭合笔）、没有 seal(e) 包装（封是某一圈的性质）、
 // 没有 seal₁（v1.0 的字符串 hack）、没有变量（墨迹是闭项）。
 //
@@ -24,12 +29,30 @@ const port = { op: 'port' };
 const tensor = (a, b) => ({ op: 'tensor', a, b });
 const nest = (ring, inner) => ({ op: 'nest', ring, inner });
 const rep = (n, a) => ({ op: 'rep', n, a });
+// v1.6 逻辑构造子（可画；拓扑 = 划 / 交 / 触）
+const not = a => ({ op: 'not', a });
+const and = (a, b) => ({ op: 'and', a, b });
+const or = (a, b) => ({ op: 'or', a, b });
+// 外圈：loop → 自己；nest → 它的 ring；rep → 里面那层的外圈；别的（port / tensor / 逻辑）→ null
+function outerRing(t) {
+  if (!t) return null;
+  if (t.op === 'loop') return t;
+  if (t.op === 'nest') return t.ring;
+  if (t.op === 'rep') return outerRing(t.a);
+  return null;
+}
 function ports(n) { let t = port; for (let i = 1; i < n; i++) t = tensor(t, port); return t; }
 function nestN(n, inner) { let t = inner; for (let i = 0; i < n; i++) t = nest(loop, t); return t; }
 
 function isRing(t) { return t && t.op === 'loop'; }
 function isSigil(t) {
-  return !!t && (t.op === 'loop' || t.op === 'port' || t.op === 'tensor' || t.op === 'nest' || t.op === 'rep');
+  if (!t) return false;
+  switch (t.op) {
+    case 'loop': case 'port': case 'tensor': case 'nest': case 'rep': return true;
+    case 'not': return isSigil(t.a);
+    case 'and': case 'or': return isSigil(t.a) && isSigil(t.b);
+    default: return false;
+  }
 }
 function isSealedRing(r) { return isRing(r) && r.sealed; }
 
@@ -51,6 +74,15 @@ function prof(t) {
       const c = prof(t.a);
       return { C: c.C, P: c.P, N: c.N, A: t.n >= 3 ? Math.max(c.A, t.n) : c.A, S: c.S };
     }
+    // v1.6 逻辑：划 = 多一条开放笔（P+1）；交 / 触 = 两圈并置的读数（与 ⊗ 同：C/P/S 相加，N/A 取 max）
+    case 'not': {
+      const c = prof(t.a);
+      return { C: c.C, P: c.P + 1, N: c.N, A: c.A, S: c.S };
+    }
+    case 'and': case 'or': {
+      const a = prof(t.a), b = prof(t.b);
+      return { C: a.C + b.C, P: a.P + b.P, N: Math.max(a.N, b.N), A: Math.max(a.A, b.A), S: a.S + b.S };
+    }
     default: throw new Error('not a sigil term: ' + t.op);
   }
 }
@@ -61,6 +93,14 @@ function unrealizable(t) {
     case 'loop': case 'port': return null;
     case 'tensor': return unrealizable(t.a) || unrealizable(t.b);
     case 'rep': return unrealizable(t.a);
+    case 'not': {
+      if (!outerRing(t.a)) return 'not needs a loop';
+      return unrealizable(t.a);
+    }
+    case 'and': case 'or': {
+      if (!outerRing(t.a) || !outerRing(t.b)) return t.op + ' needs two loops';
+      return unrealizable(t.a) || unrealizable(t.b);
+    }
     case 'nest': {
       if (!isRing(t.ring)) return 'nest ring must be a loop';
       const w = unrealizable(t.inner);
@@ -85,6 +125,9 @@ function flattenTensor(t) {
 }
 function pretty(t) {
   if (t.op === 'rep') return 'Rep(' + t.n + ', ' + pretty(t.a) + ')';
+  if (t.op === 'not') return 'Not(' + pretty(t.a) + ')';
+  if (t.op === 'and') return 'And(' + pretty(t.a) + ', ' + pretty(t.b) + ')';
+  if (t.op === 'or') return 'Or(' + pretty(t.a) + ', ' + pretty(t.b) + ')';
   if (t.op === 'tensor') {
     const items = flattenTensor(t);
     const parts = [];
@@ -142,6 +185,18 @@ function parsePretty(str) {
     return left;
   }
   function parseAtom() {
+    if (s.startsWith('Not(', i)) {
+      i += 4; const a = parseExpr(); eat(')');
+      return not(a);
+    }
+    if (s.startsWith('And(', i)) {
+      i += 4; const a = parseExpr(); eat(','); const b = parseExpr(); eat(')');
+      return and(a, b);
+    }
+    if (s.startsWith('Or(', i)) {
+      i += 3; const a = parseExpr(); eat(','); const b = parseExpr(); eat(')');
+      return or(a, b);
+    }
     if (s.startsWith('Rep(', i)) {
       i += 4; const n = num(); eat(',');
       const inner = parseExpr(); eat(')');
@@ -196,7 +251,7 @@ function sealAll(t, str) {
 }
 
 module.exports = {
-  loop, sealed, port, tensor, nest, rep, ports, nestN,
-  isRing, isSigil, isSealedRing,
+  loop, sealed, port, tensor, nest, rep, not, and, or, ports, nestN,
+  isRing, isSigil, isSealedRing, outerRing,
   prof, unrealizable, wellFormed, pretty, parsePretty,
 };
