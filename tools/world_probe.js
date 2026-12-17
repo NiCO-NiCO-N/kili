@@ -46,7 +46,7 @@ const NAMES = ['clamp', 'sm01', 'topSpec', 'cholSolve', 'resampleStroke', 'inkLo
   'twinPts', 'ringPts', 'starPts', 'spiralPts', 'ellPts', 'discPts', 'plumePts', 'sigilPts', 'emberPts',
   'wGrowth', 'flowerTraits', 'sigilCaps', 'readParams', 'phaseOf', 'temperState', 'generateCharter',
   'lowerManifest', 'lowerSigil',
-  'worldReceiveEvent', 'worldReceive', 'stepPlant', 'wiltPlant', 'tickWorld', 'worldAdvanceTo', 'castSeal'];
+  'worldReceiveEvent', 'worldReceive', 'stepPlant', 'wiltPlant', 'stepElement', 'tickWorld', 'worldAdvanceTo', 'castSeal'];
 const block = NAMES.map(grab).join('\n\n') + '\n\n' + grabConst('WRULES') + '\n' +
   grabConst('GENERATE_MIN') + '\n' + grabConst('PHASE_KEYS') + '\n' + grabConst('TERRAINS') + '\n' +
   grabConst('world');

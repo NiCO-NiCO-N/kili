@@ -221,9 +221,16 @@
     font-size: 10px; font-weight: 400; letter-spacing: .04em;
     color: #6f7f99; text-transform: none; margin-left: auto;
   }
+  #elemState {
+    font-size: 10px; font-weight: 400; letter-spacing: .04em;
+    color: #6f7f99; text-transform: none; margin-left: auto;
+  }
   /* ?flower=0 / ?world=0 —— 连「生成」机制这一组 UI 一并隐藏：
      金标对照要求整幅画面（含面板）逐位回到 P20。 */
   body.noflower #genGroup { display: none; }
+  /* ?elem=0 / ?world=0 —— 连「调质」这一组 UI 一并隐藏（金标逐位回 P21）。 */
+  body.noelem #elemGroup { display: none; }
+  #elemGroup select.btn { padding: 3px 4px; font-size: 11px; }
 
   /* 底部抽屉的把手与关闭键：桌面不存在，只在触屏/窄屏出现。
      外观写在这里、只把 display 交给下面两个布局块 —— 竖屏抽屉与横屏侧抽屉
@@ -361,11 +368,12 @@
       <button class="btn" id="inkClear" disabled>清除</button>
     </div>
     <div id="inkRead"></div>
-    <div class="rowbtns" id="inkDemos" style="grid-template-columns:1fr 1fr 1fr 1fr">
+    <div class="rowbtns" id="inkDemos" style="grid-template-columns:repeat(5,1fr)">
       <button class="btn" data-demo="circle" title="闭合圆 → 空心环">圆</button>
       <button class="btn" data-demo="tri" title="三瓣 → m=3">三瓣</button>
       <button class="btn" data-demo="spiral" title="螺旋 → m=1 + 强扭转">螺旋</button>
       <button class="btn" data-demo="ellipse" title="椭圆 → 各向异性">椭圆</button>
+      <button class="btn" data-demo="sigil" title="完整法阵 → 可生成花 / 可调质（P22）">法阵</button>
     </div>
   </div>
 
@@ -382,6 +390,35 @@
     <div class="rowbtns" style="grid-template-columns:1fr">
       <button class="btn" id="inkGenerate" disabled
               title="提交生成的请求（WORLD.md §4）：需完整法阵">以法阵施放 · 生成花</button>
+    </div>
+  </div>
+
+  <!-- P22 / v10.8：世界 · 调质（temper → world.element）。temper(v, 荷) 把地块的基底相态
+       （土 / 水 / 余烬）按荷拉向法阵的相态；世界存 5 个连续数（heat / bond / 晶·浆·流），
+       没有 kind、没有名字。3D 里那件东西的形状就是这 5 个数（晶=硬面、浆=无面自发光、流=摊开的液滴）。
+       ?elem=0 / ?world=0 时整组隐藏（金标逐位回 P21）。 -->
+  <div class="pgroup" id="elemGroup">
+    <h2>世界 · 调质 <span id="elemState">未点火</span></h2>
+    <div class="hintline">
+      <b>temper(v, 荷)</b>：把地块的<b>基底相态</b>按荷拉向法阵的相态（无协议：相态即类型）。
+      世界只存 5 个连续数 —— 没有 kind、没有名字；3D 里那件东西就是它们：
+      晶 = 硬面八面体、浆 = 无面自发光、流 = 摊开的液滴，按权重连续混合。
+    </div>
+    <div class="row" style="margin-top:8px">
+      <label>地块基底</label>
+      <select id="elemTerrain" class="btn">
+        <option value="earth">土</option>
+        <option value="water">水</option>
+        <option value="ember">余烬</option>
+      </select>
+    </div>
+    <div class="row">
+      <label>荷</label><span class="val" id="elemPayVal">0.60</span>
+      <input id="elemPay" type="range" min="0.1" max="1" step="0.05" value="0.6">
+    </div>
+    <div class="rowbtns" style="grid-template-columns:1fr">
+      <button class="btn" id="inkTemper" disabled
+              title="提交调质请求（temper）：需墨迹测量（点火后）">以法阵施放 · 调质</button>
     </div>
   </div>
 
@@ -656,6 +693,30 @@ uniform float uPlantWilt;   // 谢的垂度 0..1
 uniform vec3  uPlantCol;    // 花瓣色相（相态锚，亮度归一）
 uniform float uPlantSeed;   // 这一株的种子（转过角 / 弯的方向；FNV-1a）
 uniform float uPlantLight;  // 场现在照在它身上的光（0 = 源已断）
+
+/* ---- P22：世界里的调质物（temper → world.element）----
+   和 P21 的植物同一层：世界坐标 SDF，被地面挡、被场挡、吃地面曝光 eG。
+   它不是场的一部分（不读 fieldDensity）：源断之后它还在（G1）。
+   形态**只从 5 个相态数来**，没有 kind、没有名字：
+     晶 crystal —— 硬、有面：八面体（绕 y 按 seed 转、竖轴略拉长）
+     浆 plasma  —— 纯光、没有面：球（略大略上浮；着色里不吃明暗）
+     流 fluid   —— 液体：摊在土地上的扁椭球（下半被地面切平 → 一滩）
+     三者按权重线性混合（权重和 = 1 ⇒ 连续、没有跳变）；
+     键 bond —— 凝聚（低键外扩松、高键收紧）；热 heat —— 只进色温 / 自发光；
+     荷 fuel —— 大小（JS 侧算成 uElemSize）与亮度；种子 seed —— 朝向 / 扰动相位；
+     年龄 age —— JS 侧的生长包络（写进 uElemSize）。
+   uElemW=0 时 shader 里整段不进，逐位回到 P21 的画面（金标）。 */
+uniform float uElemW;       // 0 = 没有调质物（关 / 世界关 / 未调质 / 年龄 0）
+uniform vec3  uElemPos;     // 世界锚点（地块上，地面高度）
+uniform float uElemSize;    // 尺度（荷 → 0.16..0.30，× 生长包络）
+uniform float uElemHeat;
+uniform float uElemBond;
+uniform float uElemCry;
+uniform float uElemPla;
+uniform float uElemFlu;
+uniform float uElemSeed;
+uniform float uElemFuel;
+uniform float uElemLight;   // 场现在照在它身上的光（同 uPlantLight 的代理）
 /* 时间轴（v8.4/v8.5 的 3D 版）
    uGrow —— 0→1，壳从中心长到满。不是"淡入"：半径真的在走，所以能看见"长出来"。
    uFade —— 1→0，存活度。衰减时整体变暗并向外膨胀（消散，不是关机）。 */
@@ -1461,6 +1522,79 @@ vec3 plantShade(float mat, vec3 n, vec3 rd, float wilt) {
   return c;
 }
 
+/* ---- P22：调质物（世界坐标 SDF；形态只从 5 个相态数来）----
+   没有 kind、没有名字：晶 / 浆 / 流三副形状按权重**线性混合**（和 = 1 ⇒ 连续），
+   所以「同一张环在土 / 水 / 余烬上调质」得到的是三种连续过渡的形态，不是三个预设。
+   下面所有量都在局部坐标 q（相对 uElemPos，y 向上、地面 y=0）。 */
+float elemSDF(vec3 q) {
+  float R  = max(uElemSize, 1e-4);
+  float sa = uElemSeed * 6.2831853;
+  float ca = cos(sa), sb = sin(sa);
+  vec3  p  = q - vec3(0.0, R * 0.62, 0.0);
+  // 晶：八面体（|x|+|y|+|z| = r），绕 y 按 seed 转、竖轴拉长 0.82
+  float x1 =  ca * p.x + sb * p.z;
+  float z1 = -sb * p.x + ca * p.z;
+  float dCry = (abs(x1) + abs(p.y * 0.82) + abs(z1) - R * 0.92) * 0.57735;
+  // 浆：球（y 压 0.88 → 略高），轻微呼吸（时间只动它自己）
+  float dPla = length(vec3(p.x, (p.y - 0.06 * R) * 0.88, p.z)) - R * 1.00
+             - R * 0.035 * sin(uTime * 1.3 + sa);
+  // 流：摊开的扁椭球（中心 0.40R、y 半径 0.56R ⇒ 底 −0.16R 被地面切平）
+  float dFlu = sdEllipsoid(q - vec3(0.0, R * 0.40, 0.0),
+                           vec3(R * 1.12, R * 0.56, R * 1.12));
+  // 流面涟漪（幅度 0.035R；只随流权重进，权重 → 0 时项 → 0）
+  dFlu += R * 0.035 * sin(q.x * 16.0 / R + uTime * 1.1 + sa)
+                   * sin(q.z * 14.0 / R - uTime * 0.8);
+  float wF = clamp(uElemFlu, 0.0, 1.0);
+  float wC = min(clamp(uElemCry, 0.0, 1.0), 1.0 - wF);
+  float d  = (1.0 - wC - wF) * dPla + wC * dCry + wF * dFlu;
+  // 凝聚：低键 → 表面外扩（松），高键 → 收紧
+  d -= (1.0 - clamp(uElemBond, 0.0, 1.0)) * R * 0.05;
+  // 线性混合的场不是严格距离场：步长打折（安全）
+  return d * 0.72;
+}
+
+/* 调质物怎么受光：与 plantShade 同一套底（源断后仍剩 0.20 的底，G1）；
+   相态决定材质（不是色偏）：
+     晶：硬面 → 镜面 + 菲涅尔（SDF 法线，不是径向）；
+     浆：不吃明暗 → 自发光 + 竖向丝（与 phaseTint 同向：xz 快、y 慢）；
+     流：亚表面 → 边缘透、宽而弱的反光。
+   色相锚与 P18 同数（晶青白 / 浆品红 / 流琥珀），亮度归一到 0.85（同 uPlantCol）；
+   heat 只改色温：冷端压蓝紫、热端提暖白。名字不在这里（命名层只展示，§14）。 */
+vec3 elemShade(vec3 n, vec3 rd, vec3 q) {
+  vec3  L   = normalize(uLight);
+  float nl  = max(dot(n, L), 0.0);
+  float rim = pow(1.0 - abs(dot(n, rd)), 2.0);
+  float c = clamp(uElemCry, 0.0, 1.0);
+  float p = clamp(uElemPla, 0.0, 1.0);
+  float f = clamp(uElemFlu, 0.0, 1.0);
+  float h = clamp(uElemHeat, 0.0, 1.0);
+  vec3 an = vec3(0.42, 0.86, 1.30) * c
+          + vec3(1.10, 0.36, 1.25) * p
+          + vec3(1.30, 0.74, 0.36) * f;
+  float la = max(dot(an, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
+  vec3 tint = an * (0.85 / la);
+  tint *= mix(vec3(0.74, 0.84, 1.12), vec3(1.16, 1.00, 0.88), h);
+  float lit = uElemLight;
+  // 体：受光（底 0.20 与花同一档：源断之后它还在）
+  vec3 col = tint * (0.20 + 0.58 * nl + 0.30 * rim
+                   + 0.52 * lit * (0.45 + 0.55 * nl));
+  // 晶：镜面 + 菲涅尔
+  vec3  Hv  = normalize(L - rd);
+  float ndh = max(dot(n, Hv), 0.0);
+  float fr  = 1.0 - abs(dot(n, rd));
+  col += vec3(0.82, 0.94, 1.12) * (pow(ndh, 48.0) * 1.10 + fr * fr * fr * 0.45) * c;
+  // 浆：自发光（不吃明暗）+ 竖向丝
+  float j = turb(vec3(q.x * 11.0 + uElemSeed * 3.0, q.y * 4.0 - uTime * 1.5,
+                      q.z * 11.0 - uElemSeed * 2.0));
+  vec3 glow = tint * (0.55 + 0.85 * j) * (0.35 + 0.95 * h);
+  col = mix(col, glow, p * 0.85);
+  // 流：亚表面（边缘透）
+  col += tint * (0.22 * rim + 0.10 * fr * fr) * f;
+  // 荷：花掉的荷越多越亮
+  col *= 0.60 + 0.40 * clamp(uElemFuel, 0.0, 1.0);
+  return col;
+}
+
 /* ---- 光线与包围球 ---- */
 bool hitSphere(vec3 ro, vec3 rd, float rad, out float t0, out float t1) {
   float b = dot(ro, rd);
@@ -1526,6 +1660,28 @@ void main() {
     }
   }
 
+  /* P22：调质物先求交（同植物：只有命中包围球才走；实心 ⇒ 与地面同级）。
+     uElemW=0 时 tEl 恒 −1，下面每一处都逐位不变（金标）。 */
+  float tEl = -1.0;
+  if (uElemW > 0.5) {
+    float eR = max(uElemSize, 1e-4);
+    float b0, b1;
+    if (hitSphere(ro - (uElemPos + vec3(0.0, 0.62 * eR, 0.0)), rd,
+                  1.35 * eR + 0.06, b0, b1)) {
+      float tt = max(b0, 0.0);
+      float tl = (tPl > 0.0) ? min(b1, tPl) : b1;
+      if (tt < tl) {
+        for (int i = 0; i < 36; i++) {
+          vec3  pp = ro + rd * tt;
+          float dd = elemSDF(pp - uElemPos);
+          if (dd < 0.0018) { tEl = tt; break; }
+          tt += max(dd, 0.0015);
+          if (tt > tl) break;
+        }
+      }
+    }
+  }
+
   /* P14：两核时包围球必须变大（第二核按定义在圆的另一边，可能跑出 1.22）。
      uMulti=0 时 bnd 就是 BOUND 本身（不是"约等于"）。 */
   float bnd = (uMulti > 0.5) ? (BOUND * uS2 + length(uC2)) : BOUND;
@@ -1536,6 +1692,7 @@ void main() {
        tEnd 逐位等于 t1。 */
     float tEnd = (tPl > 0.0 && tPl < t1) ? tPl : t1;
     if (tFl > 0.0 && tFl < tEnd) tEnd = tFl;
+    if (tEl > 0.0 && tEl < tEnd) tEnd = tEl;
     float dt = max(tEnd - t0, 0.0) / float(uSteps);
     float jitter = hash13(vec3(gl_FragCoord.xy, uTime * 7.0));
 
@@ -1726,6 +1883,19 @@ void main() {
     gn = normalize(gn + vec3(1e-5));
     bg = plantShade(flMat, gn, rd, uPlantWilt) * eG;
   }
+  /* P22：调质物 —— 与植物同一层（地面之后、尘埃之前；吃同一份曝光 eG；被场挡在后面）。
+     法线用四面体差分（4 次 elemSDF）。tEl<0 整段不进，逐位 = P21。 */
+  if (tEl > 0.0) {
+    vec3  q  = ro + rd * tEl - uElemPos;
+    float fe = 0.0016;
+    vec2  kk = vec2(1.0, -1.0);
+    vec3  gn = kk.xyy * elemSDF(q + kk.xyy * fe)
+             + kk.yyx * elemSDF(q + kk.yyx * fe)
+             + kk.yxy * elemSDF(q + kk.yxy * fe)
+             + kk.xxx * elemSDF(q + kk.xxx * fe);
+    gn = normalize(gn + vec3(1e-5));
+    bg = elemShade(gn, rd, q) * eG;
+  }
   if (uWorld > 0.5) bg += vec3(0.62, 0.70, 0.92) * dustVisible * 0.030;
   col = col * uExposure + bg * trans;
 
@@ -1865,6 +2035,8 @@ const U = locs(progScene, [
   'uPen','uPenOn',
   'uPlantW','uPlantPos','uPlantH','uPlantGrow','uPlantPetals','uPlantBloom','uPlantWilt',
   'uPlantCol','uPlantSeed','uPlantLight',
+  'uElemW','uElemPos','uElemSize','uElemHeat','uElemBond','uElemCry','uElemPla','uElemFlu',
+  'uElemSeed','uElemFuel','uElemLight',
   'uTE','uTEW','uTED','uTAge',
   'uFl','uFlS','uFlW',
   'uSp','uSpW',
@@ -2128,6 +2300,21 @@ const P = {
   plantCol: new Float32Array([0.85, 0.90, 1.00]),
   plantSeed: 0.0,
   plantLight: 0.0,
+  /* P22：世界里的调质物（temper → world.element）。elemOn=0（?elem=0）或 world=0 时
+     uElemW=0 ⇒ shader 里整段不进，逐位回到 P21（金标）。下面 elem* 是每帧的生效值，
+     由 world.element 写入（见 writeElementUniforms()），不是可调参数。 */
+  elemOn: 1.0,
+  elem: 0.0,
+  elemPos: new Float32Array(3),
+  elemSize: 0.0,
+  elemHeat: 0.0,
+  elemBond: 0.0,
+  elemCry: 0.0,
+  elemPla: 0.0,
+  elemFlu: 0.0,
+  elemSeed: 0.0,
+  elemFuel: 0.0,
+  elemLight: 0.0,
   // P12.1：书写前沿。pen 是笔尖（世界坐标，每帧由弧长插值写入），
   // penOn=0 时 shader 里整段不进 —— 与没有前沿时逐位一致（金标）。
   pen: new Float32Array(3),
@@ -3933,6 +4120,7 @@ function ignite() {
 
   renderInkRead(M);
   updateGenUI();
+  updateElemUI();
   syncUI();
 
   // 点火后抬起视角：法阵是俯视画的，魔法要立起来才看得见。
@@ -4014,6 +4202,79 @@ function castSeal(kind, opts) {
   const ok = worldReceiveEvent(lo.ev);
   updateGenUI();
   return ok;
+}
+
+/* P22：地块基底（世界数据，不是施法参数）：土 / 水 / 余烬 → plot.base = TERRAINS[t]。
+   temper 的 state = base + 荷·(phase − base)：基底只影响荷 < 1 的部分（荷 1 = 完全拉成法阵的相态）。 */
+function setPlotTerrain(t) {
+  if (!TERRAINS[t]) return false;
+  world.plot.terrain = t;
+  world.plot.base = Object.assign({}, TERRAINS[t]);
+  return true;
+}
+
+/* P22：调质（temper）—— 无协议（相态即类型），要墨迹测量；荷默认 0.6（UI 滑杆同默认）。
+   世界接收后写 world.element（5 个相态数 + fuel / age / seed）；3D 里 writeElementUniforms
+   每帧把它写进 shader（晶 / 浆 / 流三副形状按权重连续混合）。 */
+let elemLast = null;
+function castTemper(pay) {
+  if (!(P.elemOn > 0.5 && P.world > 0.5)) return false;
+  const M = ink.lastMeasure;
+  if (!M) return false;
+  const lo = lowerSigil(M, 'Temper', { payload: pay === undefined ? 0.6 : pay });
+  if (!lo.ok) { world.last = { ok: false, why: lo.why }; elemLast = world.last; updateElemUI(); return false; }
+  const ok = worldReceiveEvent(lo.ev);
+  elemLast = world.last;
+  updateElemUI();
+  return ok;
+}
+
+function elemPay() {
+  const inp = document.getElementById('elemPay');
+  const v = inp ? parseFloat(inp.value) : 0.6;
+  return isNaN(v) ? 0.6 : clamp(v, 0, 1);
+}
+
+function updateElemUI() {
+  const btn = document.getElementById('inkTemper');
+  const st = document.getElementById('elemState');
+  if (!btn || !st) return;
+  if (!(P.elemOn > 0.5 && P.world > 0.5)) { btn.disabled = true; return; }
+  const e = world.element;
+  if (e) {
+    // 名字只展示（§14 命名层：nameOf 是 argmax，nameWeights 才是分布）—— 世界与几何都不读它
+    st.textContent = '已调质 · 展示名 ' + nameOf(e, terrainEps(world.plot.terrain));
+    btn.disabled = true;
+    return;
+  }
+  const M = ink.lastMeasure;
+  if (!M) { st.textContent = '未点火'; btn.disabled = true; return; }
+  btn.disabled = false;
+  if (elemLast && !elemLast.ok) st.textContent = '世界拒收：' + elemLast.why;
+  else st.textContent = '可提交「调质」（荷 ' + elemPay().toFixed(2) + '）';
+}
+
+/* URL 里的世界请求（?cast= / ?seal= / ?pay=）—— 从 loadInkDemo 的回调与启动末尾都调它：
+   ?ink= 的 ignite 是异步的（setTimeout 420ms），所以 cast 必须等点火之后再发。 */
+function applyUrlWorld() {
+  const cast = QS.get('cast');
+  const payQ = QS.get('pay');
+  const pay = (payQ !== null && !isNaN(parseFloat(payQ))) ? parseFloat(payQ) : undefined;
+  // ?cast=flower,temper —— 可以一次发多条（按序）；单独 ?cast=temper 也可
+  if (cast) {
+    for (const c of cast.split(',')) {
+      if (c === 'flower') castGenerate();
+      if (c === 'temper') castTemper(pay !== undefined ? pay : 0.6);
+    }
+  }
+  if (QS.get('seal') === 'alter' || QS.get('seal') === 'move' || QS.get('seal') === 'destroy') {
+    const kind = QS.get('seal').charAt(0).toUpperCase() + QS.get('seal').slice(1);
+    const opts = {};
+    if (pay !== undefined) opts.payload = pay;
+    if (QS.get('destx') !== null && !isNaN(parseFloat(QS.get('destx')))) opts.destX = parseFloat(QS.get('destx'));
+    if (QS.get('destz') !== null && !isNaN(parseFloat(QS.get('destz')))) opts.destZ = parseFloat(QS.get('destz'));
+    castSeal(kind, opts);
+  }
 }
 
 function updateGenUI() {
@@ -4188,7 +4449,8 @@ const INK_DEMOS = {
   circle:  () => [{ pts: ringPts(0.62) }],
   tri:     () => [{ pts: starPts(0.62, 3) }],
   spiral:  () => [{ pts: spiralPts(2.0, 0.72) }],
-  ellipse: () => [{ pts: ellPts(0.80, 0.42) }]
+  ellipse: () => [{ pts: ellPts(0.80, 0.42) }],
+  sigil:   () => sigilPts()          // P22：完整法阵（生成 / 调质都要它；测量函数的输入样例）
 };
 
 function loadInkDemo(kind) {
@@ -4205,7 +4467,8 @@ function loadInkDemo(kind) {
   document.getElementById('inkDraw').textContent = '收起墨迹';
   resizeInk();
   drawInk();
-  setTimeout(ignite, 420);
+  // P22：点火是异步的（先让墨迹露 420ms）—— URL 里的世界请求（?cast= / ?seal=）必须等点火之后
+  setTimeout(() => { ignite(); applyUrlWorld(); }, 420);
 }
 
 document.querySelectorAll('#inkDemos button').forEach(b => {
@@ -4248,6 +4511,16 @@ inkCanvas.addEventListener('pointercancel', inkEnd);
 document.getElementById('inkDraw').addEventListener('click', () => setInkMode(!ink.mode));
 document.getElementById('inkIgnite').addEventListener('click', ignite);
 document.getElementById('inkGenerate').addEventListener('click', castGenerate);
+document.getElementById('inkTemper').addEventListener('click', () => castTemper(elemPay()));
+document.getElementById('elemPay').addEventListener('input', () => {
+  const el = document.getElementById('elemPayVal');
+  if (el) el.textContent = elemPay().toFixed(2);
+  updateElemUI();
+});
+document.getElementById('elemTerrain').addEventListener('change', e => {
+  setPlotTerrain(e.target.value);
+  updateElemUI();
+});
 document.getElementById('inkUndo').addEventListener('click', () => {
   ink.strokes.pop();
   ink.fired = false;
@@ -4363,7 +4636,11 @@ const WRULES = {
   SizeMin: 0.30, SizeMax: 0.50,  // WORLD: 成体高度（世界单位，Bond=0..1 线性）
   AlterSecondsPerPayload: 8.0,   // WORLD: 催生（Alter）每 1 单位荷把植株沿自己的生长钟向前推几秒（P4）
   PlotRadius: 0.90,              // WORLD: 地块半径（单地块 v0；Move 的目的地必须落在地块内）
-  PlotThreshold: 0.30            // WORLD: 地块材料的阈值（干草 0.30；Destroy 的荷要 ≥ 它，R6）
+  PlotThreshold: 0.30,           // WORLD: 地块材料的阈值（干草 0.30；Destroy 的荷要 ≥ 它，R6）
+  // P22：调质物（temper → world.element）的世界常量 —— 与花同一层（世界坐标 SDF）
+  ElemSizeMin: 0.16, ElemSizeMax: 0.30,  // WORLD: 调质物尺度（荷 0..1 线性）
+  ElemGrowRate: 3.0,             // WORLD: 显形速率（1/s）：g = 1 − e^(−age·rate)
+  ElemOffset: 0.42               // WORLD: 落点 = 地块锚点 + (offset, 0, 0)（与花同在地块上、不重叠）
 };
 
 /* 有界生长（§3.3 的包络，归一到 0→1）：单调、有上界、会停。
@@ -4678,6 +4955,11 @@ function worldReceiveEvent(ev) {
     world.element = { heat: st.heat, bond: st.bond, crystal: st.crystal, plasma: st.plasma, fluid: st.fluid,
                       fuel: ev.payload, age: 0, seed: M.seed };
     world.last = { ok: true, why: '', result: st };
+    /* 单帧模式：世界的钟直接拨到 ?wage=（默认 6.0 s）—— 与 Generate 同一条规矩（P22） */
+    if (STILL) {
+      const wg = QS.get('wage') !== null ? Math.max(0, parseFloat(QS.get('wage'))) : 6.0;
+      worldAdvanceTo(wg);
+    }
     return true;
   }
   // Alter / Move / Destroy：类型规则在 lowering 里（lowerSigil），接收方再守一次门
@@ -5103,18 +5385,30 @@ function wiltPlant(reason) {
   p.stage = 3; p.health = 0.0; p.wiltReason = reason;
 }
 
+/* P22：调质物的钟 —— 与 stepPlant 同一条：只有 dt，不读墨迹、不读场（G9）。
+   v0 只有 age 在走：WORLD.md 没写调质物怎么退场，就不编一条衰变；
+   显形包络在渲染侧由 age 给（g = 1 − e^(−age·ElemGrowRate)）。 */
+function stepElement(dt) {
+  const e = world.element;
+  if (!e) return;
+  e.age += dt;
+}
+
 /* 世界自己的钟：只有一个 dt 参数，不读 spell、不读墨迹（G9）。 */
 function tickWorld(dt) {
   if (!(dt > 0.0)) return;
   world.clock += dt;
   stepPlant(dt);
+  stepElement(dt);
 }
 
-/* 单帧模式把世界快进到指定年龄（固定 1/30 s 步长，与实时同一个 stepPlant）。 */
+/* 单帧模式把世界快进到指定年龄（固定 1/30 s 步长，与实时同一个 tickWorld）。
+   P22：花与调质物同在一个世界里、同一个钟上 —— 任一还没到 age 就继续走。 */
 function worldAdvanceTo(age) {
-  if (!world.plant) return;
+  const p = world.plant, e = world.element;
+  if (!p && !e) return;
   let n = 0;
-  while (world.plant.age < age && n < 6000) { tickWorld(1 / 30); n++; }
+  while (((p && p.age < age) || (e && e.age < age)) && n < 6000) { tickWorld(1 / 30); n++; }
 }
 
 /* 每帧把世界状态写成 shader 的生效值（frame() 里调）。 */
@@ -5136,6 +5430,31 @@ function writePlantUniforms() {
     if (world._uiStage !== p.stage) { world._uiStage = p.stage; updateGenUI(); }
   } else {
     P.plant = 0.0;
+  }
+}
+
+/* P22：把 world.element 写成 shader 的生效值（每帧）。没有元素 / 开关关 → uElemW=0，
+   shader 整段不进（金标逐位回 P21）。
+   大小 = 荷（0..1）→ ElemSizeMin..Max，再乘生长包络 1−e^(−age·rate)；
+   落点 = 地块锚点 + (ElemOffset, 0, 0)；光 = 与花同一个场光代理（uPlantLight）。 */
+function writeElementUniforms() {
+  const e = world.element;
+  const on = P.elemOn > 0.5 && P.world > 0.5;
+  if (e && on) {
+    const fuel = clamp(Number(e.fuel) || 0, 0, 1);
+    const size = WRULES.ElemSizeMin + (WRULES.ElemSizeMax - WRULES.ElemSizeMin) * fuel;
+    const grow = 1 - Math.exp(-Math.max(0, e.age) * WRULES.ElemGrowRate);
+    P.elem = 1.0;
+    P.elemSize = size * grow;
+    P.elemPos[0] = world.plot.x + WRULES.ElemOffset;
+    P.elemPos[1] = P.groundY;
+    P.elemPos[2] = world.plot.z;
+    P.elemHeat = e.heat; P.elemBond = e.bond;
+    P.elemCry = e.crystal; P.elemPla = e.plasma; P.elemFlu = e.fluid;
+    P.elemSeed = e.seed; P.elemFuel = fuel;
+    P.elemLight = clamp(spellFade * 0.85 + spellEmber * 0.70, 0.0, 1.4);
+  } else {
+    P.elem = 0.0;
   }
 }
 
@@ -5277,6 +5596,7 @@ function frame(now) {
   tickSpell(dt);
   tickWorld(dt);        // P21：世界自己的钟（不带施法者参数）—— 与 spell 并行
   writePlantUniforms();
+  writeElementUniforms();   // P22：调质物（temper → world.element）的生效值
   adaptPerf(dt);
 
   resize();
@@ -5430,6 +5750,18 @@ function frame(now) {
   gl.uniform3fv(U.uPlantCol, P.plantCol);
   gl.uniform1f(U.uPlantSeed, P.plantSeed);
   gl.uniform1f(U.uPlantLight, P.plantLight);
+  /* P22：调质物（P.elem=0 时 shader 里整段不进，逐位 = P21） */
+  gl.uniform1f(U.uElemW, P.elem);
+  gl.uniform3fv(U.uElemPos, P.elemPos);
+  gl.uniform1f(U.uElemSize, P.elemSize);
+  gl.uniform1f(U.uElemHeat, P.elemHeat);
+  gl.uniform1f(U.uElemBond, P.elemBond);
+  gl.uniform1f(U.uElemCry, P.elemCry);
+  gl.uniform1f(U.uElemPla, P.elemPla);
+  gl.uniform1f(U.uElemFlu, P.elemFlu);
+  gl.uniform1f(U.uElemSeed, P.elemSeed);
+  gl.uniform1f(U.uElemFuel, P.elemFuel);
+  gl.uniform1f(U.uElemLight, P.elemLight);
   gl.uniform1fv(U.uTE, P.te);
   gl.uniform1f(U.uTEW, P.teW);
   gl.uniform1f(U.uTED, P.teD);
@@ -5530,6 +5862,11 @@ function frame(now) {
             ' · 集中 <b>' + P.conc.toFixed(2) + '</b>' +
             ' · 谱 <b>' + topSpec(P.specA) + '</b>'
           : '<span style="opacity:.62">单指旋转 · 双指缩放 · 双击复位</span>');
+      if (world.element && P.elemOn > 0.5 && P.world > 0.5) {
+        hud.innerHTML += '<br>调质 <b>' + nameOf(world.element, terrainEps(world.plot.terrain)) + '</b>' +
+          ' · 晶 ' + world.element.crystal.toFixed(2) + ' 浆 ' + world.element.plasma.toFixed(2) +
+          ' 流 ' + world.element.fluid.toFixed(2) + ' · 年龄 ' + world.element.age.toFixed(1) + 's';
+      }
       if (DBG) {
         hud.innerHTML += '<br><span style="opacity:.55">vp ' + window.innerWidth + '×' + window.innerHeight +
           ' · css ' + canvas.clientWidth + '×' + canvas.clientHeight +
@@ -5566,6 +5903,18 @@ function frame(now) {
             ' &nbsp; 折=' + world.plant.traits.bestA.toFixed(2) +
             ' &nbsp; C=' + world.plant.traits.cap.toFixed(2) +
             ' &nbsp; 湿=' + world.plot.moisture.toFixed(2) + '<br>'
+          : '') +
+        /* P22：调质物那一行 —— 5 个相态数 + 展示名（命名层只展示，§14）。
+           ?elem=0 / ?world=0 时整行不输出 ⇒ HUD 与 P21 逐字同（金标连文字一起比）。 */
+        (world.element && P.elemOn > 0.5 && P.world > 0.5
+          ? '调质 <b>' + nameOf(world.element, terrainEps(world.plot.terrain)) + '</b>' +
+            '（展示名） · 晶 <b>' + world.element.crystal.toFixed(2) + '</b>' +
+            ' 浆 <b>' + world.element.plasma.toFixed(2) + '</b>' +
+            ' 流 <b>' + world.element.fluid.toFixed(2) + '</b>' +
+            ' · 热 ' + world.element.heat.toFixed(2) +
+            ' 键 ' + world.element.bond.toFixed(2) +
+            ' · 荷 ' + world.element.fuel.toFixed(2) +
+            ' · 年龄 <b>' + world.element.age.toFixed(1) + '</b>s<br>'
           : '') +
         (ink.lastMeasure && ink.fired
           ? '<span class="warm">墨迹驱动</span> · ' + ink.lastMeasure.strokeCount + ' 笔' +
@@ -5779,20 +6128,29 @@ if (QS.get('flower') !== null && !isNaN(parseFloat(QS.get('flower')))) {
 }
 // ?dry=1 —— 只给诊断：把地块湿度清零（R3 缺水的蔫 / 渴死，G3）。
 if (QS.get('dry') === '1') world.plot.moisture = 0;
-// ?cast=flower —— 显式提交一次「生成」请求（WORLD.md §4.3）。点火不触发它。
-// 单帧 / 画廊图：?ink=... 后 cast=flower（资格不够的墨迹 → 世界拒收，不写账本、无花）。
-if (QS.get('cast') === 'flower') castGenerate();
-// ?seal=alter|move|destroy —— P4：对已有条目的请求（需 Seal：围住锚点的闭合笔）。
-// 与 ?cast=flower 连用：先显式生成一株花，再对同一笔墨迹发一次封请求。
-// 例：?ink=...&cast=flower&wage=2&seal=alter&pay=0.6；?seal=move&destx=0.35；?seal=destroy&pay=0.6
-if (QS.get('seal') === 'alter' || QS.get('seal') === 'move' || QS.get('seal') === 'destroy') {
-  const kind = QS.get('seal').charAt(0).toUpperCase() + QS.get('seal').slice(1);
-  const opts = {};
-  if (QS.get('pay') !== null && !isNaN(parseFloat(QS.get('pay')))) opts.payload = parseFloat(QS.get('pay'));
-  if (QS.get('destx') !== null && !isNaN(parseFloat(QS.get('destx')))) opts.destX = parseFloat(QS.get('destx'));
-  if (QS.get('destz') !== null && !isNaN(parseFloat(QS.get('destz')))) opts.destZ = parseFloat(QS.get('destz'));
-  castSeal(kind, opts);
+// ?terrain=earth|water|ember —— P22：地块基底（世界数据，不是施法参数）。
+if (QS.get('terrain') !== null && setPlotTerrain(QS.get('terrain'))) {
+  const selT = document.getElementById('elemTerrain');
+  if (selT) selT.value = QS.get('terrain');
 }
+// ?pay= —— 荷（调质 / 封共用）：同步到面板滑杆的显示（UI 默认 0.6）。
+if (QS.get('pay') !== null && !isNaN(parseFloat(QS.get('pay')))) {
+  const pv = clamp(parseFloat(QS.get('pay')), 0.1, 1);
+  const inpP = document.getElementById('elemPay'), labP = document.getElementById('elemPayVal');
+  if (inpP) inpP.value = pv;
+  if (labP) labP.textContent = pv.toFixed(2);
+}
+// ?elem=0 —— 关掉 P22 的调质物与「调质」机制，逐位回到 P21 的画面（金标）。
+// 它不是形态旋钮：默认就没有调质物（temper 是显式请求）；?elem=0 连「世界 · 调质」那一组
+// UI 一起隐藏，整幅画面（含面板）逐字回到 P21。
+if (QS.get('elem') !== null && !isNaN(parseFloat(QS.get('elem')))) {
+  P.elemOn = parseFloat(QS.get('elem')) > 0.5 ? 1 : 0;
+}
+// ?cast=flower|temper —— 显式提交一次世界请求（Generate / Temper），可用逗号连发（?cast=flower,temper）。点火不触发它。
+// ?seal=alter|move|destroy —— P4：对已有条目的请求（需 Seal：围住锚点的闭合笔）。
+// 这些 URL 请求由 applyUrlWorld() 执行 —— ?ink= 的点火是异步的（420ms），必须等点火之后再发。
+// 例：?ink=sigil&cast=flower&wage=10；?ink=sigil&cast=temper&pay=0.6&terrain=water&wage=6；
+//     ?ink=sigil&cast=flower&wage=2&seal=alter&pay=0.6；?seal=move&destx=0.35；?seal=destroy&pay=0.6
 // ?multi=0 —— 关掉多体：即使墨迹分成两簇也只渲染一团（金标 / 对照）。
 if (QS.get('multi') !== null && !isNaN(parseFloat(QS.get('multi')))) {
   P.multiOn = parseFloat(QS.get('multi')) > 0.5 ? 1 : 0;
@@ -5897,14 +6255,18 @@ if (STILL) { t = parseFloat(QS.get('t') || '2.4'); P.autoRotate = false; }
 if (!ink.lastMeasure) renderInkRead(null);
 // P21.2：生成机制 UI（「世界 · 生成花」组）在 ?flower=0 / ?world=0 时整组隐藏 —— 金标逐位回 P20。
 document.body.classList.toggle('noflower', !(P.flowerW > 0.5 && P.world > 0.5));
+// P22：调质机制 UI（「世界 · 调质」组）在 ?elem=0 / ?world=0 时整组隐藏 —— 金标逐位回 P21。
+document.body.classList.toggle('noelem', !(P.elemOn > 0.5 && P.world > 0.5));
 updateGenUI();
+updateElemUI();
 updateInkButtons();
 resize();
 resizeInk();
 
-// ?ink=circle|tri|spiral|ellipse —— 用合成墨迹直接点火，便于复现截图
+// ?ink=circle|tri|spiral|ellipse|sigil —— 用合成墨迹直接点火，便于复现截图
+// （?cast= / ?seal= 的 URL 请求由 loadInkDemo 的回调在点火后执行；没有 ?ink= 时立刻执行）
 const qink = QS.get('ink');
-if (qink) loadInkDemo(qink);
+if (qink) loadInkDemo(qink); else applyUrlWorld();
 // v1.4：没有预设 —— 进页面就是一张空白法阵；直接进「画墨迹」模式（?ink= / 单帧除外）。
 if (!qink && !STILL) setInkMode(true);
 

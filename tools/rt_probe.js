@@ -1,10 +1,12 @@
-// v1.11 运行时探针：index.html 里的 v1.6 逻辑拓扑 + v1.7 控制流 + v1.10 Ward / Temper + v1.11 命名层 / 库命名空间
+// v1.12 运行时探针：index.html 里的 v1.6 逻辑拓扑 + v1.7 控制流 + v1.10 Ward / Temper + v1.11 命名层 / 库命名空间
+// + P22 temper 接进 3D（world.element → writeElementUniforms / 生长包络 / 世界钟）
 //
 // 从 index.html 抠出运行时函数（grab / NAMES），在 Node 里跑：
 //   A. 逻辑拓扑进运行时：measureInk → M.logic / M.term；sigilCaps 带出；lowerManifest / lowerSigil 事件带 logic / term
 //   B. 控制流进运行时：sgEv / sgRun（for / seq / 算术 / count / if holds；图式项当公式 sgSatTerm）
 //   C. 世界补 Ward / Temper：plot.warded / world.element（5 个相态数，无 kind）/ phaseOf / temperState / TERRAINS
 //   D. 命名层（B⁵ 软权重，仅展示）+ 库命名空间（lib.field / lib.plant / lib.ward / lib.element；点号名解析）
+//   E. P22 temper 接进 3D：writeElementUniforms（5 数 + 落点 + 大小/包络/光）、worldAdvanceTo 同一个钟、开关 → 0
 // 用法：node tools/rt_probe.js
 const fs = require('fs');
 const path = require('path');
@@ -50,15 +52,21 @@ const NAMES = ['clamp', 'sm01', 'topSpec', 'cholSolve', 'resampleStroke', 'inkLo
   'wGrowth', 'flowerTraits', 'sigilCaps', 'readParams', 'phaseOf', 'temperState', 'generateCharter',
   'toB5', 'nameWeights', 'nameOf', 'terrainEps',
   'lowerManifest', 'lowerSigil',
-  'worldReceiveEvent', 'worldReceive', 'stepPlant', 'wiltPlant', 'tickWorld', 'worldAdvanceTo', 'castSeal',
+  'worldReceiveEvent', 'worldReceive', 'stepPlant', 'wiltPlant', 'stepElement', 'tickWorld', 'worldAdvanceTo', 'castSeal',
+  'setPlotTerrain', 'writeElementUniforms',
   'sgRefuse', 'sgIsSigil', 'sgOuter', 'sgProf', 'sgUnrealizable', 'sgDials', 'sgSat', 'sgSatTerm', 'sgGuard',
   'sgGuardTerm', 'sgHolds', 'sgEvalTerm', 'sgSigil', 'sgCall', 'sgNum', 'sgCollect', 'sgEv', 'sgRun'];
 const CONSTS = ['WRULES', 'GENERATE_MIN', 'PHASE_KEYS', 'TERRAINS', 'B5_CHANNELS', 'B5_SIGMA', 'world', 'SG',
   'SG_FULL', 'SG_DIAL', 'SG_EPS', 'SG_CMP', 'SG_MAX', 'SG_LIB', 'SL', 'SQ', 'SP'];
 const block = NAMES.map(grab).join('\n\n') + '\n\n' + CONSTS.map(grabConst).join('\n');
 const QS = { get: k => (k === 'nl' ? '5' : k === 'jit' ? '0' : null) };
-const P = { texW: 1.0 };
-const F = new Function('QS', 'P', 'STILL', block + '\nreturn {' + NAMES.join(', ') + ', ' + CONSTS.join(', ') + '};')(QS, P, false);
+const P = {
+  texW: 1.0, elemOn: 1.0, elem: 0.0, elemPos: new Float32Array(3), groundY: -1.06, world: 1.0,
+  elemSize: 0.0, elemHeat: 0.0, elemBond: 0.0, elemCry: 0.0, elemPla: 0.0, elemFlu: 0.0,
+  elemSeed: 0.0, elemFuel: 0.0, elemLight: 0.0
+};
+const F = new Function('QS', 'P', 'STILL',
+  block + '\nlet spellFade = 1.0, spellEmber = 0.0;\nreturn {' + NAMES.join(', ') + ', ' + CONSTS.join(', ') + '};')(QS, P, false);
 
 // ---------------------------------------------------------------- 夹具（与 sigil_parse.js 同一套墨迹）
 function line(x0, y0, x1, y1, n) {
@@ -349,11 +357,70 @@ console.log('== D. 命名层（v1.11，§14，仅展示）+ 库命名空间（li
     r.length === 2 && r.every(x => x === true) && Math.abs(F.world.plant.age - 4.8) < 1e-9);
 }
 
+console.log('== E. P22 temper 接进 3D：world.element → writeElementUniforms（5 数 + 落点 + 大小/包络/光）==');
+{
+  const W = F.world;
+  reset();
+  // 无元素：uElemW = 0（shader 整段不进 ⇒ 逐位回 P21）
+  Object.assign(P, { elemOn: 1.0, world: 1.0, elem: 1.0, elemSize: 9.0, groundY: -1.06 });
+  F.writeElementUniforms();
+  check('无元素 → P.elem = 0（uElemW = 0：shader 整段不进，逐位回 P21）', P.elem === 0);
+
+  // 调质后：5 个相态数 + 落点 + 荷 → 大小；age 0 → 生长包络 0
+  F.sgRun(F.sgEv(letV('焰', SP.call('temper', SP.v('v'), SP.lit(0.6)))));
+  const e = W.element;
+  F.writeElementUniforms();
+  check('有元素 → P.elem = 1；落点 = 地块锚点 + ElemOffset（x 0.42 / y groundY / z 0）；5 个相态数逐个写进 uniform',
+    P.elem === 1 && Math.abs(P.elemPos[0] - (W.plot.x + F.WRULES.ElemOffset)) < 1e-6 &&
+    Math.abs(P.elemPos[1] - (-1.06)) < 1e-6 && Math.abs(P.elemPos[2] - W.plot.z) < 1e-6 &&
+    P.elemHeat === e.heat && P.elemBond === e.bond && P.elemCry === e.crystal &&
+    P.elemPla === e.plasma && P.elemFlu === e.fluid && P.elemSeed === e.seed && P.elemFuel === 0.6);
+  check('age 0 → 生长包络 0（P.elemSize = 0：刚调质时还没显形）', P.elemSize === 0);
+
+  F.tickWorld(1.0);
+  F.writeElementUniforms();
+  const size1 = (F.WRULES.ElemSizeMin + (F.WRULES.ElemSizeMax - F.WRULES.ElemSizeMin) * 0.6) *
+                (1 - Math.exp(-1.0 * F.WRULES.ElemGrowRate));
+  check('tickWorld 走钟：element.age 1.0；P.elemSize = (0.16 + 0.14·0.6)·(1−e^−3) ≈ 0.232',
+    Math.abs(W.element.age - 1.0) < 1e-9 && Math.abs(P.elemSize - size1) < 1e-9 &&
+    Math.abs(P.elemSize - 0.23184) < 1e-3);
+  check('场光代理：P.elemLight = clamp(spellFade·0.85 + spellEmber·0.70, 0, 1.4) = 0.85（源在）',
+    Math.abs(P.elemLight - 0.85) < 1e-12);
+
+  // 单帧快进：worldAdvanceTo 同时推进花与调质物（同一个钟）
+  F.worldAdvanceTo(6.0);
+  F.writeElementUniforms();
+  check('worldAdvanceTo(6)（只有元素）→ age ≈ 6.0（1/30 s 步长），grow ≈ 1，P.elemSize ≈ 0.244',
+    Math.abs(W.element.age - 6.0) < 0.05 && Math.abs(P.elemSize - 0.244) < 1e-4);
+
+  // 开关：?elem=0 / ?world=0 → uElemW = 0（金标）
+  P.elemOn = 0.0; F.writeElementUniforms();
+  const off1 = P.elem;
+  P.elemOn = 1.0; P.world = 0.0; F.writeElementUniforms();
+  check('?elem=0 / ?world=0 → P.elem = 0（元素还在数据里，但 shader 不进）',
+    off1 === 0 && P.elem === 0 && !!W.element);
+  P.world = 1.0;
+
+  // 不同地形 → 不同 5 数 → 不同 uniform（不是同一件东西换色）
+  reset(); F.setPlotTerrain('ember');
+  F.sgRun(F.sgEv(letV('环', SP.call('temper', SP.v('v'), SP.lit(0.6)))));
+  F.tickWorld(6.0); F.writeElementUniforms();
+  check('setPlotTerrain(余烬) + temper(环, 0.6) → 5 数跟着基底变（热 0.5573 / 键 0.41 / 晶 0.62 / 浆 0.24 / 流 0.14）',
+    W.plot.terrain === 'ember' && Math.abs(P.elemHeat - 0.5573) < 1e-3 &&
+    Math.abs(P.elemBond - 0.41) < 1e-3 && Math.abs(P.elemCry - 0.62) < 1e-3 &&
+    Math.abs(P.elemPla - 0.24) < 1e-3 && Math.abs(P.elemFlu - 0.14) < 1e-3);
+  check('世界元素没有 name 字段；展示名 = nameOf(element, terrainEps(terrain)) 现算（六通道之一，仅展示）',
+    W.element.name === undefined &&
+    Object.keys(F.B5_CHANNELS).indexOf(F.nameOf(W.element, F.terrainEps('ember'))) >= 0 &&
+    Object.keys(F.nameWeights(W.element, F.terrainEps('ember'))).length === 6);
+  reset();
+}
+
 console.log('');
 if (fails.length) {
   console.log('运行时探针：' + fails.length + ' / ' + total + ' 不符');
   for (const f of fails) console.log('  - ' + f);
   process.exitCode = 1;
 } else {
-  console.log('运行时探针：' + total + ' / ' + total + ' ok（index.html 里的 v1.6 逻辑拓扑 + v1.7 控制流 + v1.10 Ward / Temper + v1.11 命名层 / 库命名空间）');
+  console.log('运行时探针：' + total + ' / ' + total + ' ok（index.html 里的 v1.6 逻辑拓扑 + v1.7 控制流 + v1.10 Ward / Temper + v1.11 命名层 / 库命名空间 + P22 temper 接进 3D）');
 }
