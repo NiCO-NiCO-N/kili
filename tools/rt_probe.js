@@ -1,5 +1,6 @@
 // v1.12 运行时探针：index.html 里的 v1.6 逻辑拓扑 + v1.7 控制流 + v1.10 Ward / Temper + v1.11 命名层 / 库命名空间
 // + P22 temper 接进 3D（world.element → writeElementUniforms / 生长包络 / 世界钟）
+// + P23 火焰例子（焰 + 余烬 + temper 0.6 → 热 0.858 / 流 0.74；?ink=flame 与夹具同一张墨迹）
 //
 // 从 index.html 抠出运行时函数（grab / NAMES），在 Node 里跑：
 //   A. 逻辑拓扑进运行时：measureInk → M.logic / M.term；sigilCaps 带出；lowerManifest / lowerSigil 事件带 logic / term
@@ -57,7 +58,7 @@ const NAMES = ['clamp', 'sm01', 'topSpec', 'cholSolve', 'resampleStroke', 'inkLo
   'sgRefuse', 'sgIsSigil', 'sgOuter', 'sgProf', 'sgUnrealizable', 'sgDials', 'sgSat', 'sgSatTerm', 'sgGuard',
   'sgGuardTerm', 'sgHolds', 'sgEvalTerm', 'sgSigil', 'sgCall', 'sgNum', 'sgCollect', 'sgEv', 'sgRun'];
 const CONSTS = ['WRULES', 'GENERATE_MIN', 'PHASE_KEYS', 'TERRAINS', 'B5_CHANNELS', 'B5_SIGMA', 'world', 'SG',
-  'SG_FULL', 'SG_DIAL', 'SG_EPS', 'SG_CMP', 'SG_MAX', 'SG_LIB', 'SL', 'SQ', 'SP'];
+  'SG_FULL', 'SG_DIAL', 'SG_EPS', 'SG_CMP', 'SG_MAX', 'SG_LIB', 'SL', 'SQ', 'SP', 'INK_DEMOS'];
 const block = NAMES.map(grab).join('\n\n') + '\n\n' + CONSTS.map(grabConst).join('\n');
 const QS = { get: k => (k === 'nl' ? '5' : k === 'jit' ? '0' : null) };
 const P = {
@@ -357,7 +358,7 @@ console.log('== D. 命名层（v1.11，§14，仅展示）+ 库命名空间（li
     r.length === 2 && r.every(x => x === true) && Math.abs(F.world.plant.age - 4.8) < 1e-9);
 }
 
-console.log('== E. P22 temper 接进 3D：world.element → writeElementUniforms（5 数 + 落点 + 大小/包络/光）==');
+console.log('== E. P22/P23 temper 接进 3D：world.element → writeElementUniforms（5 数 + 落点 + 大小/包络/光）+ 火焰例子 ==');
 {
   const W = F.world;
   reset();
@@ -413,6 +414,18 @@ console.log('== E. P22 temper 接进 3D：world.element → writeElementUniforms
     W.element.name === undefined &&
     Object.keys(F.B5_CHANNELS).indexOf(F.nameOf(W.element, F.terrainEps('ember'))) >= 0 &&
     Object.keys(F.nameWeights(W.element, F.terrainEps('ember'))).length === 6);
+
+  // P23：火焰例子 —— 焰墨迹（开放笔、流相）+ 余烬基底 + 荷 0.6 → 5 个相态数（热 → 浮力 + 自发光）
+  reset(); F.setPlotTerrain('ember');
+  F.sgRun(F.sgEv(letV('焰', SP.call('temper', SP.v('v'), SP.lit(0.6)))));
+  F.tickWorld(6.0); F.writeElementUniforms();
+  check('火焰例子：余烬 + temper(焰, 0.6) → 热 0.858 / 键 0.17 / 晶 0.02 / 浆 0.24 / 流 0.74（热 → 浮力 + 自发光）',
+    Math.abs(P.elemHeat - 0.8582) < 1e-3 && Math.abs(P.elemBond - 0.17) < 1e-3 &&
+    Math.abs(P.elemCry - 0.02) < 1e-3 && Math.abs(P.elemPla - 0.24) < 1e-3 &&
+    Math.abs(P.elemFlu - 0.74) < 1e-3 && P.elemFuel === 0.6);
+  check('?ink=flame：INK_DEMOS.flame 存在且就是 emberPts（焰，与夹具同一张墨迹）',
+    typeof F.INK_DEMOS.flame === 'function' &&
+    F.INK_DEMOS.flame()[0].pts.length === F.emberPts()[0].pts.length);
   reset();
 }
 
@@ -422,5 +435,5 @@ if (fails.length) {
   for (const f of fails) console.log('  - ' + f);
   process.exitCode = 1;
 } else {
-  console.log('运行时探针：' + total + ' / ' + total + ' ok（index.html 里的 v1.6 逻辑拓扑 + v1.7 控制流 + v1.10 Ward / Temper + v1.11 命名层 / 库命名空间 + P22 temper 接进 3D）');
+  console.log('运行时探针：' + total + ' / ' + total + ' ok（index.html 里的 v1.6 逻辑拓扑 + v1.7 控制流 + v1.10 Ward / Temper + v1.11 命名层 / 库命名空间 + P22 temper 接进 3D + P23 火焰例子）');
 }
