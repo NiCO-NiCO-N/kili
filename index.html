@@ -2962,23 +2962,38 @@ function measureInk(strokes) {
   const fillCov = cov / 24;
   const hollow = closed && fillCov < 0.24 && innerN >= 0;
 
-  // ---- 7. 曲率 + 手性：相邻段的**切线转角**，不是绕质心的角 ----
+  // ---- 7. 曲率 + 手性：**有符号总转角** / 弧长（v1.13）----
   // 用绕质心的角，会把"直线穿过原点"那 180° 翻转算成巨大曲率（实测 β=6.28），
   // 那是坐标系的假象，不是笔在转。切线转角只认笔自己的方向变化。
-  let turnAbs = 0, turnSign = 0, pathLen = 0;
+  //
+  // 旧读数 Σ|d|/L 在相邻重采样点（步长 0.022）上取绝对值再累加：抖 0.004 的
+  // 角度噪声（≈0.15 rad/步）比真信号（环 0.03 rad/步）大五倍 ⇒ bend 抖动
+  // max|Δ| 0.71（robust_probe D）。现在改有符号总转角：
+  //   开放笔：Σd —— 逐段转角是望远镜求和，只剩「末端切向 − 始端切向」；
+  //   闭合笔（缝 < 0.30·rMean 且 < 0.5·弧长，与 inkLogic 同一判据）：总转角是
+  //           拓扑量 —— 绕数 × 2π（闭合环绕一圈就是 2π，抖动改不动它）。
+  // 同向弯的墨迹（环 / 盘 / 涡 / 焰 / 法阵 / 椭圆 / 双子）读数几乎不变；
+  // 来回弯的（三瓣的凹口、羽流的细抖）净转角抵消 —— 那是「抖」，不是「拧」。
+  let turnSign = 0, pathLen = 0;
   for (const ps of rs) {
+    let s = 0, len = 0;
     for (let i = 1; i < ps.length - 1; i++) {
       const ax = ps[i].x - ps[i - 1].x, ay = ps[i].y - ps[i - 1].y;
       const bx = ps[i + 1].x - ps[i].x, by = ps[i + 1].y - ps[i].y;
       const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
       if (la < 1e-7 || lb < 1e-7) continue;
-      const d = Math.atan2(ax * by - ay * bx, ax * bx + ay * by);
-      turnAbs += Math.abs(d);
-      turnSign += d;
-      pathLen += (la + lb) * 0.5;
+      s += Math.atan2(ax * by - ay * bx, ax * bx + ay * by);
+      len += (la + lb) * 0.5;
     }
+    const gapS = Math.hypot(ps[ps.length - 1].x - ps[0].x, ps[ps.length - 1].y - ps[0].y);
+    if (gapS < 0.30 * rMean && gapS < 0.5 * len) {
+      const w = Math.round(s / (2 * Math.PI)) || (s >= 0 ? 1 : -1);
+      s = w * 2 * Math.PI;
+    }
+    turnSign += s;
+    pathLen += len;
   }
-  const curv = pathLen > 1e-6 ? turnAbs / pathLen : 0;
+  const curv = pathLen > 1e-6 ? Math.abs(turnSign) / pathLen : 0;
   const chir = turnSign >= 0 ? 1 : -1;
 
   // ---- 7.5 脊线：分高度带的 x 重心 ----
@@ -4084,10 +4099,12 @@ function discPts(R, n = 900) {
 // 羽流：几股从底部升起、越高越宽、越弯的**缕**。
 //
 // 为什么是「多笔竖线」而不是「一笔之字形」：之字形能用一笔填出体积，
-// 但它的横向来回被 measureInk 正确地读成「笔在拧介质」—— 实测 curv 6.57
+// 但它的横向来回在旧读数（Σ|切线转角|/弧长）里被读成「笔在拧介质」—— 实测 curv 6.57
 // （正常笔画 1–2），于是 twist β=2.97、spin 拉满 0.36 rad/s。
 // 那不是羽流在弯，那是整根柱子被旋转了 49°，屏幕上根本分不清是脊线还是自旋。
 // 多笔各自接近直线，曲率只来自整体弯 —— 这才是「脊线」。
+// （v1.13 起 curv 改有符号总转角，之字形的来回会抵消；多笔保留 —— 脊线按高度带
+//   重心量，每笔的横向位置错开才会在带重心里互相抵消成一条中心线。）
 //
 // 每笔的横向位置 t ∈ [-1,1]，宽度随高度增长；抖动的相位按笔错开，
 // 避免几笔在同一个高度带里同时偏到同一侧（那会让带重心偏离中心线）。

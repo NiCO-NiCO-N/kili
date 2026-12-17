@@ -1,4 +1,4 @@
-// 手绘鲁棒性探针（v1.9）：逻辑拓扑的阈值 + 26 维参数的稳定性
+// 手绘鲁棒性探针（v1.9 / v1.13）：逻辑拓扑的阈值 + 26 维参数的稳定性
 //
 // 问：划（15% 入圈）/ 交（10%–90% 交叠）/ 触（0.06·rMean 相接）/ 接（0.05·rMean + 方向连续）
 //     这几个阈值只在 3 条完美夹具上校准过 —— 手一抖还读得对吗？bend / cont 这些读数抖多少？
@@ -9,6 +9,7 @@
 //   ① 划 / 交 / 触 / 接 的项与逻辑个数逐条不变（0 翻）
 //   ② 其余 11 条夹具的 logic 个数恒 0（不误触发）
 //   ③ 拓扑 5 维 C/P/N/A/S 不变
+//   ④ v1.13：bend 纯抖动（固定变换）max|Δ| ≤ 0.15（curv 改有符号总转角后）
 // 输出表：各抖动档的翻转条数 + 参数的 max|Δ|（bend / cont / heat / bond / phase）。
 // 用法：node tools/robust_probe.js
 const SP = require('./sigil_parse.js');
@@ -171,11 +172,24 @@ for (const jit of [0, 0.004, 0.008, 0.012, 0.02]) {
 }
 console.log('  （seed 是墨迹点哈希：抖动改点 ⇒ seed 全变 —— 这是 P20 的设计，不是不稳定；' +
   '同一笔永远同一 seed。）');
-// 数值断言（按实测设定）：cont 稳（≤0.02 @ 0.004）；bend 不稳 —— curv = |切线转角|/弧长 在相邻重采样点（步长 0.022）
-// 上累加绝对值，抖动 0.004 的噪声就与信号同量级。这是读数本身的已知边界（见 SIGIL_CORE.md §8.21）。
-console.log('  诚实边界：cont 稳（≤0.02 @ jit 0.004）；bend 不稳（jit 0.004 就 max|Δ| 0.71）—— curv 把相邻段的');
-console.log('  切线转角取绝对值后累加，步长 0.022 下抖动的角度噪声与真信号同量级（环 r=0.72 的每步转角只有 0.03 rad）。');
-console.log('  修法（未做，会改 heat / phase 的已标定读数）：curv 改用弧长弦或闭合环的有符号总转角。');
+// v1.13：bend 的修法已做 —— curv 改有符号总转角（开放笔 Σd、闭合笔绕数·2π）/ 弧长。
+// 表里的 bend max|Δ| 0.295 是**缩放变换**（curv 量纲 1/长度：scale 0.65 → bend ×1.54），
+// 不是抖动；纯抖动（固定变换）单独量并断言。
+let bendJit = 0, bendJitWho = '';
+for (const [name, base] of base9) {
+  const d0 = F.readParams(F.measureInk(base));
+  for (let s = 1; s <= 6; s++) {
+    const M = F.measureInk(xform(base, { jit: 0.012, seed: s * 71 + 5 }));
+    if (!M) continue;
+    const dd = Math.abs(F.readParams(M).bend - d0.bend);
+    if (dd > bendJit) { bendJit = dd; bendJitWho = name; }
+  }
+}
+check('抖动 0.012（固定变换）：bend 纯抖动 max|Δ| ≤ 0.15（有符号总转角，v1.13）—— ' +
+  bendJit.toFixed(3) + ' @' + bendJitWho, bendJit <= 0.15);
+console.log('  诚实边界：cont 稳（≤0.02 @ jit 0.004）；bend 纯抖动稳（jit 0.012 max|Δ| ' + bendJit.toFixed(3) +
+  '；旧读数 Σ|切线转角|/弧长 在 jit 0.004 就 0.71）；');
+console.log('  A（瓣数，底噪门槛 0.04）仍是边界（C 段）；表里 bend 0.295 是缩放（量纲 1/长度），不是抖动。');
 
 console.log('');
 if (bad) {
