@@ -25,25 +25,35 @@ function grabConst(name) {
   const key = 'const ' + name + ' = ';
   const a = s.indexOf(key);
   if (a < 0) throw new Error('找不到常量: ' + name);
-  let i = s.indexOf('{', a), depth = 0;
+  let i = a + key.length, depth = 0;
   for (; i < s.length; i++) {
     const c = s[i];
+    if (c === '/' && s[i + 1] === '/') { while (i < s.length && s[i] !== '\n') i++; continue; }
+    if (c === '/' && s[i + 1] === '*') { i += 2; while (i < s.length && !(s[i] === '*' && s[i + 1] === '/')) i++; i++; continue; }
+    if (c === "'" || c === '"' || c === '`') {
+      const q = c; i++;
+      while (i < s.length && s[i] !== q) { if (s[i] === '\\') i++; i++; }
+      continue;
+    }
     if (c === '{') depth++;
-    else if (c === '}') { depth--; if (depth === 0) break; }
+    else if (c === '}') depth--;
+    else if (c === ';' && depth === 0) break;
   }
-  return s.slice(a, i + 1) + ';';
+  return s.slice(a, i + 1);
 }
 
 const NAMES = ['clamp', 'sm01', 'topSpec', 'cholSolve', 'resampleStroke', 'inkLogic', 'inkTerm', 'sigPretty', 'measureInk',
   'twinPts', 'ringPts', 'starPts', 'spiralPts', 'ellPts', 'discPts', 'plumePts', 'sigilPts', 'emberPts',
-  'wGrowth', 'flowerTraits', 'sigilCaps', 'readParams', 'generateCharter', 'lowerManifest', 'lowerSigil',
+  'wGrowth', 'flowerTraits', 'sigilCaps', 'readParams', 'phaseOf', 'temperState', 'generateCharter',
+  'lowerManifest', 'lowerSigil',
   'worldReceiveEvent', 'worldReceive', 'stepPlant', 'wiltPlant', 'tickWorld', 'worldAdvanceTo', 'castSeal'];
 const block = NAMES.map(grab).join('\n\n') + '\n\n' + grabConst('WRULES') + '\n' +
-  grabConst('GENERATE_MIN') + '\n' + grabConst('world');
+  grabConst('GENERATE_MIN') + '\n' + grabConst('PHASE_KEYS') + '\n' + grabConst('TERRAINS') + '\n' +
+  grabConst('world');
 const QS = { get: k => (k === 'nl' ? '5' : k === 'jit' ? '0' : null) };
 const P = { texW: 1.0 };
 const F = new Function('QS', 'P', 'STILL', block + '\nreturn {' + NAMES.join(', ') +
-  ', WRULES, world, GENERATE_MIN};')(QS, P, false);
+  ', WRULES, world, GENERATE_MIN, PHASE_KEYS, TERRAINS};')(QS, P, false);
 
 // 测试夹具（不是产品预设：index.html 里已经没有任何预设）
 const FIXTURES = {

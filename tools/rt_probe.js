@@ -45,12 +45,13 @@ function grabConst(name) {
 
 const NAMES = ['clamp', 'sm01', 'topSpec', 'cholSolve', 'resampleStroke', 'inkLogic', 'inkTerm', 'sigPretty',
   'measureInk', 'twinPts', 'ringPts', 'starPts', 'spiralPts', 'ellPts', 'discPts', 'plumePts', 'sigilPts', 'emberPts',
-  'wGrowth', 'flowerTraits', 'sigilCaps', 'readParams', 'generateCharter', 'lowerManifest', 'lowerSigil',
+  'wGrowth', 'flowerTraits', 'sigilCaps', 'readParams', 'phaseOf', 'temperState', 'generateCharter',
+  'lowerManifest', 'lowerSigil',
   'worldReceiveEvent', 'worldReceive', 'stepPlant', 'wiltPlant', 'tickWorld', 'worldAdvanceTo', 'castSeal',
   'sgRefuse', 'sgIsSigil', 'sgOuter', 'sgProf', 'sgUnrealizable', 'sgDials', 'sgSat', 'sgSatTerm', 'sgGuard',
   'sgGuardTerm', 'sgHolds', 'sgEvalTerm', 'sgSigil', 'sgCall', 'sgNum', 'sgCollect', 'sgEv', 'sgRun'];
-const CONSTS = ['WRULES', 'GENERATE_MIN', 'world', 'SG', 'SG_FULL', 'SG_DIAL', 'SG_EPS', 'SG_CMP', 'SG_MAX',
-  'SL', 'SQ', 'SP'];
+const CONSTS = ['WRULES', 'GENERATE_MIN', 'PHASE_KEYS', 'TERRAINS', 'world', 'SG', 'SG_FULL', 'SG_DIAL', 'SG_EPS',
+  'SG_CMP', 'SG_MAX', 'SL', 'SQ', 'SP'];
 const block = NAMES.map(grab).join('\n\n') + '\n\n' + CONSTS.map(grabConst).join('\n');
 const QS = { get: k => (k === 'nl' ? '5' : k === 'jit' ? '0' : null) };
 const P = { texW: 1.0 };
@@ -73,6 +74,7 @@ const INK = {
   '划': [{ pts: F.ringPts(0.60) }, { pts: line(-0.7, 0.15, 0.7, 0.15) }],
   '交': [{ pts: sh(F.ringPts(0.50), -0.25) }, { pts: sh(F.ringPts(0.50), 0.25) }],
   '触': [{ pts: sh(F.ringPts(0.40), -0.40) }, { pts: sh(F.ringPts(0.30), 0.30) }],
+  '焰': F.emberPts(),
 };
 const M = {};
 for (const k of Object.keys(INK)) M[k] = F.measureInk(INK[k]);
@@ -80,7 +82,9 @@ for (const k of Object.keys(INK)) M[k] = F.measureInk(INK[k]);
 function reset() {
   const W = F.world;
   W.plant = null;
-  W.plot.burned = false; W.plot.x = 0; W.plot.z = 0;
+  W.element = null;
+  W.plot.burned = false; W.plot.warded = false; W.plot.x = 0; W.plot.z = 0;
+  W.plot.terrain = 'earth'; W.plot.base = Object.assign({}, F.TERRAINS.earth);
   W.plot.moisture = 0.60; W.plot.light = 0.60;
   W.clock = 0; W.last = null;
 }
@@ -104,8 +108,8 @@ check('交：M.logic = {not:0,and:1,or:0}、M.term = And(Seal(Loop), Seal(Loop))
 check('触：M.logic = {not:0,and:0,or:1}、M.term = Or(Seal(Loop), Loop)',
   M['触'].logic.not === 0 && M['触'].logic.and === 0 && M['触'].logic.or === 1 &&
   M['触'].term === 'Or(Seal(Loop), Loop)');
-check('无逻辑的墨迹 M.logic 全 0：环 / 三瓣 / 法阵 / 羽流 / 盘',
-  ['环', '三瓣', '法阵', '羽流', '盘'].every(k => M[k].logic.not === 0 && M[k].logic.and === 0 && M[k].logic.or === 0));
+check('无逻辑的墨迹 M.logic 全 0：环 / 三瓣 / 法阵 / 羽流 / 盘 / 焰',
+  ['环', '三瓣', '法阵', '羽流', '盘', '焰'].every(k => M[k].logic.not === 0 && M[k].logic.and === 0 && M[k].logic.or === 0));
 check('M.term 与 parser 的 tree 逐字相同：Seal(Loop) / Rep(3, Seal(Loop)) / Rep(8, Seal(Nest(3, Loop)) ⊗ Port×8) / Rep(4, Port×5) / Port',
   M['环'].term === 'Seal(Loop)' && M['三瓣'].term === 'Rep(3, Seal(Loop))' &&
   M['法阵'].term === 'Rep(8, Seal(Nest(3, Loop)) ⊗ Port×8)' && M['羽流'].term === 'Rep(4, Port×5)' &&
@@ -156,7 +160,7 @@ check('And(Seal(Loop), Rep(3, Seal(Loop))) 对 三瓣 / 法阵 真、对 环 假
   F.sgSat(SG.and(SG.sealed, SG.rep(3, SG.sealed)), dOf('环')) === false &&
   F.sgSat(SG.or(SG.sealed, SG.rep(3, SG.sealed)), dOf('环')) === true &&
   F.sgSat(SG.or(SG.sealed, SG.rep(3, SG.sealed)), dOf('羽流')) === false);
-check('图式项与 L 公式是同一件事：8 条夹具上 satTerm(Seal(Loop)) == sat(rings≥1/3 ∧ seal≥1/3)',
+check('图式项与 L 公式是同一件事：9 条夹具上 satTerm(Seal(Loop)) == sat(rings≥1/3 ∧ seal≥1/3)',
   Object.keys(INK).every(k => {
     const d = dOf(k);
     return F.sgSat(SG.sealed, d) === F.sgSat(SL.and(SL.atom('rings', '>=', 1 / 3), SL.atom('seal', '>=', 1 / 3)), d);
@@ -225,9 +229,80 @@ check('sgProf(Not(Seal(Loop))) = C1 P1 N1 A0 S1；And(Seal(Loop), Rep(3, Seal(Lo
   reset();
   const w3 = F.sgEv(letV('法阵', SP.for('i', SP.lit(1), SP.count('v', 'rings'), SP.call('alter', SP.v('v'), SP.lit(0.1)))));
   check('圈数也是界：for i in 1..count(v, rings) do alter(v, 0.1) 法阵 → 批 3 条', w3.shape === 'batch' && w3.items.length === 3);
-  check('运行时的诚实边界：ward 不在运行时世界里 → no such spell: ward；无 M 的图式项 generate → no measure',
-    refOf(() => F.sgEv(letV('环', SP.call('ward', SP.v('v'))))) === 'no such spell: ward' &&
-    refOf(() => F.sgEv(SP.call('generate', SG.sealed))) === 'no measure');
+  check('运行时的诚实边界：未登记的名字 → no such spell: nope；无 M 的图式项 generate / ward → no measure（运行时比核心严：核心的 ward 不读相态）',
+    refOf(() => F.sgEv(SP.call('nope', SP.lit(V('环'))))) === 'no such spell: nope' &&
+    refOf(() => F.sgEv(SP.call('generate', SG.sealed))) === 'no measure' &&
+    refOf(() => F.sgEv(SP.call('ward', SG.sealed))) === 'no measure');
+}
+
+console.log('== C. 运行时世界补 Ward / Temper（v1.10，与 tools/sigil_core.js 同语义）==');
+{
+  // —— Ward：Sealable（封）→ plot.warded；空地块也行 ——
+  reset();
+  const w = F.sgRun(F.sgEv(letV('环', SP.call('ward', SP.v('v')))));
+  check('ward(环) → 世界接收：plot.warded = true（空地块也行）', w.length === 1 && w[0] === true && F.world.plot.warded === true);
+  reset();
+  check('ward 没有封 → kind Ward（类型错误，不写世界）',
+    refOf(() => F.sgEv(letV('盘', SP.call('ward', SP.v('v'))))) === 'kind Ward' && F.world.plot.warded === false);
+
+  // —— Temper：无协议、要墨迹测量；state = base + pay·(phase − base)；element = 5 个相态数（无 kind） ——
+  reset();
+  const r1 = F.sgRun(F.sgEv(letV('焰', SP.call('temper', SP.v('v'), SP.lit(0.6)))));
+  const e1 = F.world.element;
+  check('temper(焰, 0.6) @ 土 → element 5 个相态数（heat 0.6382 / bond 0.35 / fluid 0.68 / crystal 0.28）、无 kind、fuel 0.6',
+    r1[0] === true && !!e1 && !('kind' in e1) && Math.abs(e1.heat - 0.6382) < 1e-3 &&
+    Math.abs(e1.bond - 0.35) < 1e-3 && Math.abs(e1.fluid - 0.68) < 1e-3 && Math.abs(e1.crystal - 0.28) < 1e-3 &&
+    e1.fuel === 0.6);
+  reset();
+  F.sgRun(F.sgEv(letV('盘', SP.call('temper', SP.v('v'), SP.lit(0.6)))));
+  check('temper(盘, 0.6) 与 temper(焰, 0.6) 状态逐位相同（同物质，不同形态）',
+    F.PHASE_KEYS.every(k => F.world.element[k] === e1[k]));
+  reset();
+  F.sgRun(F.sgEv(letV('环', SP.call('temper', SP.v('v'), SP.lit(0.6)))));
+  check('temper(环, 0.6) @ 土 → 冷、束缚、晶相（heat 0.3373 / bond 0.59 / crystal 0.88）',
+    Math.abs(F.world.element.heat - 0.3373) < 1e-3 && Math.abs(F.world.element.bond - 0.59) < 1e-3 &&
+    Math.abs(F.world.element.crystal - 0.88) < 1e-3);
+  const heatOn = terrain => {
+    reset(); F.world.plot.terrain = terrain; F.world.plot.base = Object.assign({}, F.TERRAINS[terrain]);
+    F.sgRun(F.sgEv(letV('环', SP.call('temper', SP.v('v'), SP.lit(0.6)))));
+    return F.world.element.heat;
+  };
+  check('同一张环，三种基底 → 三种状态：土 0.3373 / 水 0.3773 / 余烬 0.5573',
+    Math.abs(heatOn('earth') - 0.3373) < 1e-3 && Math.abs(heatOn('water') - 0.3773) < 1e-3 &&
+    Math.abs(heatOn('ember') - 0.5573) < 1e-3);
+  reset();
+  F.sgRun(F.sgEv(letV('法阵', SP.call('temper', SP.v('v'), SP.lit(0.6)))));
+  check('temper(法阵, 0.6) @ 土 也成立（heat 0.1992 / bond 0.812）',
+    Math.abs(F.world.element.heat - 0.1992) < 1e-3 && Math.abs(F.world.element.bond - 0.812) < 1e-3);
+  check('没有墨迹测量的图式项 temper → no measure（sgCall 与 lowerSigil 都拒）',
+    refOf(() => F.sgEv(SP.call('temper', SG.sealed, SP.lit(0.6)))) === 'no measure' &&
+    F.lowerSigil(null, 'Temper', { payload: 0.6 }).why === 'no measure');
+
+  // —— 世界条件：occupied / no payload / burned ——
+  check('同地块再 temper → occupied',
+    (() => { F.world.element = { heat: 0.1 };
+      const r = F.sgRun(F.sgEv(letV('焰', SP.call('temper', SP.v('v'), SP.lit(0.6)))));
+      return r[0] === false && F.world.last.why === 'occupied'; })());
+  reset();
+  F.sgRun(F.sgEv(letV('焰', SP.call('temper', SP.v('v'), SP.lit(0)))));
+  check('荷 0 → no payload（element 仍是 null）', F.world.element === null && F.world.last.why === 'no payload');
+  reset(); F.world.plot.burned = true;
+  check('burned 后 temper → burned；burned 后 ward → burned',
+    F.sgRun(F.sgEv(letV('焰', SP.call('temper', SP.v('v'), SP.lit(0.6)))))[0] === false && F.world.last.why === 'burned' &&
+    F.sgRun(F.sgEv(letV('环', SP.call('ward', SP.v('v')))))[0] === false && F.world.last.why === 'burned');
+
+  // —— 程序层组合：seq(ward, temper) / if holds(v, heat ≥ 0.8) ——
+  reset();
+  const sq = F.sgEv(letV('环', SP.seq(SP.call('ward', SP.v('v')), SP.call('temper', SP.v('v'), SP.lit(0.6)))));
+  const rs = F.sgRun(sq);
+  check('seq(ward, temper) 环 → 批 2 条，run 按序：plot.warded 真、element 在（heat 0.3373）',
+    sq.shape === 'batch' && sq.items.length === 2 && rs.every(x => x === true) &&
+    F.world.plot.warded === true && Math.abs(F.world.element.heat - 0.3373) < 1e-3);
+  const HOT = SL.atom('heat', '>=', 0.8);
+  const hotOrMan = k => letV(k, SP.if(SQ.holds('v', HOT), SP.call('temper', SP.v('v'), SP.lit(0.6)), SP.call('manifest', SP.v('v'))));
+  check('if holds(v, heat ≥ 0.8) then temper(v, 0.6) else manifest(v)：焰 → 事件 Temper；环 → 场',
+    F.sgEv(hotOrMan('焰')).shape === 'event' && F.sgEv(hotOrMan('焰')).ev.kind === 'Temper' &&
+    F.sgEv(hotOrMan('环')).shape === 'field');
 }
 
 console.log('');
@@ -236,5 +311,5 @@ if (fails.length) {
   for (const f of fails) console.log('  - ' + f);
   process.exitCode = 1;
 } else {
-  console.log('运行时探针：' + total + ' / ' + total + ' ok（index.html 里的 v1.6 逻辑拓扑 + v1.7 控制流）');
+  console.log('运行时探针：' + total + ' / ' + total + ' ok（index.html 里的 v1.6 逻辑拓扑 + v1.7 控制流 + v1.10 Ward / Temper）');
 }

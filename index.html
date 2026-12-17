@@ -4480,13 +4480,37 @@ function generateCharter(M) {
   return { ok: missing.length === 0, missing, traits: caps.traits, caps };
 }
 
+/* v1.10 相态与调质（与 tools/sigil_core.js 同一套数据 / 公式）：
+   元素 = 5 个连续数（heat / bond / crystal / plasma / fluid），没有 kind；名字属命名层（§14），核心不产名字。
+   temper(v, pay)：state = base + clamp(pay)·(phase − base) —— 把地块的基底相态拉向法阵的相态设定。 */
+const PHASE_KEYS = ['heat', 'bond', 'crystal', 'plasma', 'fluid'];
+const TERRAINS = {
+  earth: { heat: 0.25, bond: 0.65, crystal: 0.70, plasma: 0.10, fluid: 0.20 },
+  water: { heat: 0.35, bond: 0.25, crystal: 0.10, plasma: 0.05, fluid: 0.85 },
+  ember: { heat: 0.80, bond: 0.20, crystal: 0.05, plasma: 0.60, fluid: 0.35 },
+};
+function phaseOf(d) {
+  const o = {};
+  for (const k of PHASE_KEYS) o[k] = d[k];
+  return o;
+}
+function temperState(base, phase, pay) {
+  const k = Math.max(0, Math.min(1, Number(pay) || 0));
+  const o = {};
+  for (const q of PHASE_KEYS) o[q] = base[q] + k * (phase[q] - base[q]);
+  return o;
+}
+
 const world = {
   clock: 0,
   /* 地块（v0 一块地）：x/z 是世界锚点（原点 = 法术的锚点）；湿度与光走 WORLD。
-     r / threshold / burned 是 P4（Seal → Alter / Move / Destroy）用的地块属性（WORLD:）。 */
-  plot: { x: 0, z: 0, r: WRULES.PlotRadius, threshold: WRULES.PlotThreshold, burned: false,
+     r / threshold / burned 是 P4（Seal → Alter / Move / Destroy）用的地块属性（WORLD:）。
+     v1.10：warded（Ward 位）、terrain / base（调质的基底相态：TERRAINS 一行，世界数据）。 */
+  plot: { x: 0, z: 0, r: WRULES.PlotRadius, threshold: WRULES.PlotThreshold, burned: false, warded: false,
+          terrain: 'earth', base: Object.assign({}, TERRAINS.earth),
           moisture: 0.60, light: 0.60, fertility: 1.0 },
   plant: null,
+  element: null,
   /* 最近一次请求的接收结果（账本的一行：接受 / 拒收原因）。 */
   last: null
 };
@@ -4511,8 +4535,25 @@ function lowerSigil(M, kind, opts) {
   const x = opts.x !== undefined ? opts.x : world.plot.x;
   const z = opts.z !== undefined ? opts.z : world.plot.z;
   if (kind === 'Manifest') return { ok: true, ev: lowerManifest(M) };
-  if (!M) return { ok: false, why: 'no spectrum' };
+  if (!M) return { ok: false, why: kind === 'Temper' ? 'no measure' : 'no spectrum' };
   const logic = M.logic || { not: 0, and: 0, or: 0 };
+  if (kind === 'Ward') {
+    const caps = sigilCaps(M);
+    if (!caps.seal) return { ok: false, why: 'kind Ward' };   // Sealable：封是地址
+    return {
+      ok: true, caps,
+      ev: { kind: 'Ward', spectrum: M, params: readParams(M), seed: M.seed, payload, x, z,
+            logic, term: M.term || null }
+    };
+  }
+  if (kind === 'Temper') {
+    // 协议 = 无（相态即类型）；相态必须从墨迹测量来 —— 荷原样带出（省略 → 接收方 no payload）
+    return {
+      ok: true,
+      ev: { kind: 'Temper', spectrum: M, params: readParams(M), seed: M.seed, payload: opts.payload, x, z,
+            logic, term: M.term || null }
+    };
+  }
   if (kind === 'Generate') {
     const ch = generateCharter(M);
     if (!ch.ok) return { ok: false, why: ch.missing.join('，') };
@@ -4561,6 +4602,26 @@ function worldReceiveEvent(ev) {
       const wg = QS.get('wage') !== null ? Math.max(0, parseFloat(QS.get('wage'))) : 6.0;
       worldAdvanceTo(wg);
     }
+    return true;
+  }
+  // v1.10：Ward / Temper（与参考核心的 CATALOG 同语义：世界只认事件 + 账本）
+  if (ev.kind === 'Ward') {
+    if (!M || !sigilCaps(M).seal) { world.last = { ok: false, why: 'kind Ward' }; return false; }
+    if (world.plot.burned) { world.last = { ok: false, why: 'burned' }; return false; }
+    world.plot.warded = true;
+    world.last = { ok: true, why: '', result: 'warded' };
+    return true;
+  }
+  if (ev.kind === 'Temper') {
+    const pl = world.plot;
+    if (pl.burned) { world.last = { ok: false, why: 'burned' }; return false; }
+    if (!M) { world.last = { ok: false, why: 'no measure' }; return false; }
+    if (!(ev.payload > 0)) { world.last = { ok: false, why: 'no payload' }; return false; }
+    if (world.element) { world.last = { ok: false, why: 'occupied' }; return false; }
+    const st = temperState(pl.base, phaseOf(readParams(M)), ev.payload);
+    world.element = { heat: st.heat, bond: st.bond, crystal: st.crystal, plasma: st.plasma, fluid: st.fluid,
+                      fuel: ev.payload, age: 0, seed: M.seed };
+    world.last = { ok: true, why: '', result: st };
     return true;
   }
   // Alter / Move / Destroy：类型规则在 lowering 里（lowerSigil），接收方再守一次门
@@ -4613,8 +4674,11 @@ function worldReceive(M) {
        sgSat / sgGuard / sgEv / sgRun。
      · 值：sigil（带 M 的测量 / 不带 M 的图式项）| event（lowerSigil 的事件）| field（Manifest）|
        batch（事件批，按序交世界）| closure | 数。
-     · call 接运行时已有的动词：manifest / generate / alter / move / destroy（→ lowerManifest / lowerSigil）。
-     诚实边界：运行时世界（WORLD.md v0：一块地一株花）没有 Ward / Temper —— 它们只在参考核心的名录里；
+     · call 接运行时已有的动词：manifest / generate / alter / move / destroy / ward / temper
+       （→ lowerManifest / lowerSigil；v1.10 补齐 Ward / Temper，与参考核心同语义：Ward = Sealable → plot.warded；
+        Temper = 无协议、要墨迹测量 → temperState(plot.base, phaseOf(readParams(M)), pay) → world.element 5 个相态数）。
+     诚实边界：运行时世界（WORLD.md v0：一块地一株花）没有多地块 / 材料阈值；所有事件（含 ward）都要墨迹测量
+       （`ward(项)` → no measure；核心的 ward 不读相态，所以核心允许无 M —— 运行时更严）；
        递归 / while / pair 仍不做（总函数；for 有界 64 步）。
    ================================================================ */
 const SG = {   // 图式项（可画层 S）的最小运行时：构造子（与 tools/sigil_term.js 同义）
@@ -4826,14 +4890,15 @@ function sgSigil(M) {
   const prof = { C: c.C, P: c.P, N: c.N, A: c.A, S: c.S };
   return { shape: 'sigil', M, prof, dials: readParams(M), term: M ? M.term : null };
 }
-// 动词：运行时的五个（manifest = FieldSpec 场，不写账本；其余四个 = WorldEvent）
+// 动词：运行时的七个（manifest = FieldSpec 场，不写账本；其余六个 = WorldEvent）
 function sgCall(name, args) {
   const v = args[0];
   if (name === 'manifest') {
     if (!v || v.shape !== 'sigil') throw sgRefuse('not a diagram');
     return { shape: 'field', ev: lowerManifest(v.M) };
   }
-  if (name !== 'generate' && name !== 'alter' && name !== 'move' && name !== 'destroy')
+  if (name !== 'generate' && name !== 'alter' && name !== 'move' && name !== 'destroy' &&
+      name !== 'ward' && name !== 'temper')
     throw sgRefuse('no such spell: ' + name);
   if (!v || v.shape !== 'sigil') throw sgRefuse('not a diagram');
   if (!v.M) throw sgRefuse('no measure');   // 场与事件都要墨迹测量：图式项字面量只有拓扑五维
@@ -4841,6 +4906,8 @@ function sgCall(name, args) {
   if (name === 'generate') lo = lowerSigil(v.M, 'Generate', { payload: 1.0 });
   else if (name === 'alter') lo = lowerSigil(v.M, 'Alter', { payload: args[1] });
   else if (name === 'destroy') lo = lowerSigil(v.M, 'Destroy', { payload: args[1] });
+  else if (name === 'ward') lo = lowerSigil(v.M, 'Ward', {});
+  else if (name === 'temper') lo = lowerSigil(v.M, 'Temper', { payload: args[1] });
   else {
     const d = args[1] || { x: world.plot.x, z: world.plot.z };
     lo = lowerSigil(v.M, 'Move', { destX: d.x, destZ: d.z });
