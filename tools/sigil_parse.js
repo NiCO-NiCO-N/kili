@@ -38,7 +38,7 @@ function grabConst(name) {
   return s.slice(a, i + 1) + ';';
 }
 
-const NAMES = ['clamp', 'sm01', 'topSpec', 'cholSolve', 'resampleStroke', 'measureInk',
+const NAMES = ['clamp', 'sm01', 'topSpec', 'cholSolve', 'resampleStroke', 'inkLogic', 'inkTerm', 'sigPretty', 'measureInk',
   'twinPts', 'ringPts', 'starPts', 'spiralPts', 'ellPts', 'discPts', 'plumePts', 'sigilPts', 'emberPts',
   'wGrowth', 'flowerTraits', 'sigilCaps', 'readParams', 'generateCharter'];
 const block = NAMES.map(grab).join('\n\n') + '\n\n' + grabConst('WRULES') + '\n' + grabConst('GENERATE_MIN');
@@ -145,46 +145,22 @@ function parseSigil(ink, M) {
   }
 
   // ---- 逻辑拓扑（v1.6）：划（not）/ 交（and）/ 触（or）----
-  // 划：一条开放笔两端都在圈外、笔身进入圈内（穿过边界）→ 这个圈被划掉（否定）。
-  // 交：两个根圈区域交叠（彼此 10%–90% 的点在对方内）→ 合取。
-  // 触：两个根圈边界相接（互不进入、最近距离 < 0.06·rMean）→ 析取。
-  const slashOf = new Array(loops.length).fill(false);
-  const portUsed = new Array(ports.length).fill(false);
-  for (let i = 0; i < loops.length; i++) {
-    for (let k = 0; k < ports.length; k++) {
-      const p = ports[k];
-      if (p.degenerate) continue;
-      if (inside(p.pts[0], loops[i].pts) || inside(p.pts[p.pts.length - 1], loops[i].pts)) continue;
-      let hit = 0;
-      for (const q of p.pts) if (inside(q, loops[i].pts)) hit++;
-      if (hit / p.pts.length >= 0.15) { slashOf[i] = true; portUsed[k] = true; break; }
-    }
-  }
-  const rel = [];
-  for (let a = 0; a < roots.length; a++) for (let b = a + 1; b < roots.length; b++) {
-    const la = roots[a], lb = roots[b];
-    let fa = 0, fb = 0;
-    for (const q of la.pts) if (inside(q, lb.pts)) fa++;
-    for (const q of lb.pts) if (inside(q, la.pts)) fb++;
-    fa /= la.pts.length; fb /= lb.pts.length;
-    if (fa >= 0.10 && fb >= 0.10 && fa <= 0.90 && fb <= 0.90) rel.push([a, b, 'and']);
-    else if (fa < 0.05 && fb < 0.05) {
-      let dmin = 1e9;
-      for (const q of la.pts) { const d = distToPoly(q, lb.pts); if (d < dmin) dmin = d; }
-      if (dmin < 0.06 * rMean) rel.push([a, b, 'or']);
-    }
-  }
+  // 判据在 index.html 的 inkLogic 里（运行时 measureInk 与 parser 共用这一份实现）：
+  // 划：一条开放笔两端都在圈外、笔身 ≥15% 的点在圈内 → 这个圈被否定（该笔被消耗，P+1）。
+  // 交：两个根圈区域交叠（互有 10%–90% 的点在对方内）→ 合取。
+  // 触：两个根圈边界相接（互入 <5%、最近边界距 < 0.06·rMean）→ 析取。
+  // 返回的 slash / rel 下标与这里的 loops / roots 顺序一致（同一批重采样、同一个闭合判据）。
+  const LG = F.inkLogic(ink, rMean);
   const termOfRoot = a => {
-    const l = roots[a];
-    let t = termOfLoop(l);
-    if (slashOf[loops.indexOf(l)]) t = ST.not(t);
+    let t = termOfLoop(roots[a]);
+    if (LG.slash[LG.roots[a]]) t = ST.not(t);
     return t;
   };
   const rootUsed = new Array(roots.length).fill(false);
   const parts = [];
   for (let a = 0; a < roots.length; a++) {
     if (rootUsed[a]) continue;
-    const e = rel.find(r => !rootUsed[r[0]] && !rootUsed[r[1]] && (r[0] === a || r[1] === a));
+    const e = LG.rel.find(r => !rootUsed[r[0]] && !rootUsed[r[1]] && (r[0] === a || r[1] === a));
     rootUsed[a] = true;
     if (e) {
       const b = e[0] === a ? e[1] : e[0];
@@ -197,7 +173,7 @@ function parseSigil(ink, M) {
   const C = caps.C, Pp = caps.P, A = caps.A;
   // 图式项（S）：根（含逻辑连接）⊗ 剩余端口森林，A≥3 时套一层 rep 读数标注
   let term = parts.length ? parts.reduce((x, y) => ST.tensor(x, y)) : null;
-  const leftPorts = ports.filter((p, k) => !portUsed[k]).length;
+  const leftPorts = LG.leftPorts;
   if (leftPorts) {
     const pt = ST.ports(leftPorts);
     term = term ? ST.tensor(term, pt) : pt;
@@ -379,6 +355,14 @@ for (const [name, ink, want] of cases) {
   // parser 的 N / S 必须与 measureInk 的读数一致（同一把尺子）
   if (r.N !== M.nestDepth) fails.push('N≠M.nestDepth ' + r.N + '≠' + M.nestDepth);
   if (r.S !== M.sealCount) fails.push('S≠M.sealCount ' + r.S + '≠' + M.sealCount);
+  // v1.6：运行时 M.logic（inkLogic 的划 / 交 / 触个数）与项里的 Not / And / Or 个数一致；
+  //       M.term（inkTerm 的 pretty）与 parser 的 tree 逐字相同（同一份 inkLogic，29/29）
+  const cnt = (re) => (r.tree.match(re) || []).length;
+  if (M.logic.not !== cnt(/Not\(/g) || M.logic.and !== cnt(/And\(/g) || M.logic.or !== cnt(/Or\(/g))
+    fails.push('logic≠term ' + JSON.stringify(M.logic) + ' vs ' + r.tree);
+  if (M.term !== r.tree) fails.push('M.term ' + M.term + '≠' + r.tree);
+  if (M.logic.not !== r.caps.not || M.logic.and !== r.caps.and || M.logic.or !== r.caps.or)
+    fails.push('caps.logic≠M.logic');
   checked++;
   if (fails.length) bad++;
   const lower = 'FieldSpec' +

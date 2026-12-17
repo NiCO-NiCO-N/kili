@@ -2478,6 +2478,183 @@ function resampleStroke(ps, step) {
   return out;
 }
 
+/* ---- 逻辑拓扑（v1.6）：划 not / 交 and / 触 or ----
+   运行时与 tools/sigil_parse.js 共用这一份实现（parser 直接调它 —— 同一把尺子，金标 29/29）：
+     划（not）：一条开放笔两端都在圈外、笔身 ≥15% 的点在圈内 → 这个圈被否定（该笔被消耗，P+1）
+     交（and）：两个根圈区域交叠（互有 10%–90% 的点在对方内）→ 合取
+     触（or）：两个根圈边界相接（互入 <5%、最近边界距 < 0.06·rMean）→ 析取
+   返回（下标都是闭合笔 / 根圈的下标，按笔画顺序）：
+     slash[i]   第 i 个闭合笔被划掉
+     rel        [[a, b, 'and'|'or'], …]：根圈之间的逻辑关系（一圈只配一次）
+     roots      根圈下标；children[i] 第 i 个闭合笔的子圈下标；seal[i] 是否围住锚点
+     leftPorts  没被划消耗的开放笔数（图式项里剩下的 Port×n）
+     not/and/or 三种逻辑拓扑的个数（= M.logic） */
+function inkLogic(strokes, rMean) {
+  const inside = (pt, poly) => {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[i], b = poly[j];
+      if ((a.y > pt.y) !== (b.y > pt.y) &&
+          pt.x < (b.x - a.x) * (pt.y - a.y) / (b.y - a.y) + a.x) c = !c;
+    }
+    return c;
+  };
+  const areaOf = ps => {
+    let a = 0;
+    for (let i = 0, j = ps.length - 1; i < ps.length; j = i++) a += ps[j].x * ps[i].y - ps[i].x * ps[j].y;
+    return Math.abs(a) * 0.5;
+  };
+  const distToPoly = (pt, poly) => {
+    let best = 1e9;
+    for (const q of poly) { const d = Math.hypot(q.x - pt.x, q.y - pt.y); if (d < best) best = d; }
+    return best;
+  };
+  const loops = [], ports = [];
+  let ax = 0, ay = 0, an = 0;
+  for (const st of strokes) {
+    const raw = st.pts;
+    if (!raw || raw.length < 2) continue;
+    const ps = resampleStroke(raw, 0.022);
+    if (ps.length < 2) { ports.push({ pts: raw, degenerate: true }); continue; }
+    for (const q of ps) { ax += q.x; ay += q.y; an++; }
+    let len = 0;
+    for (let i = 1; i < ps.length; i++) len += Math.hypot(ps[i].x - ps[i - 1].x, ps[i].y - ps[i - 1].y);
+    const g = Math.hypot(ps[ps.length - 1].x - ps[0].x, ps[ps.length - 1].y - ps[0].y);
+    if (g < 0.30 * rMean && g < 0.5 * len) loops.push({ pts: ps, area: areaOf(ps) });
+    else ports.push({ pts: ps });
+  }
+  const m = loops.length;
+  const anchor = an ? { x: ax / an, y: ay / an } : { x: 0, y: 0 };
+  // 嵌套（与 5b 同一判据）：B 的 ≥80% 点落在 A 内 ⇒ 候选父；取面积最小的候选
+  const parent = new Array(m).fill(-1);
+  for (let i = 0; i < m; i++) {
+    const q = loops[i].pts;
+    for (let j = 0; j < m; j++) {
+      if (i === j || loops[j].area <= loops[i].area) continue;
+      let hit = 0;
+      for (const p of q) if (inside(p, loops[j].pts)) hit++;
+      if (hit / q.length >= 0.8 && (parent[i] < 0 || loops[j].area < loops[parent[i]].area)) parent[i] = j;
+    }
+  }
+  const children = [];
+  for (let i = 0; i < m; i++) children.push([]);
+  const roots = [];
+  for (let i = 0; i < m; i++) { if (parent[i] < 0) roots.push(i); else children[parent[i]].push(i); }
+  const seal = new Array(m);
+  for (let i = 0; i < m; i++) seal[i] = inside(anchor, loops[i].pts);
+  // 划：一条开放笔两端都在圈外、笔身 ≥15% 的点在圈内（这条笔被消耗）
+  const slash = new Array(m).fill(false);
+  const portUsed = new Array(ports.length).fill(false);
+  for (let i = 0; i < m; i++) {
+    for (let k = 0; k < ports.length; k++) {
+      const p = ports[k];
+      if (p.degenerate) continue;
+      if (inside(p.pts[0], loops[i].pts) || inside(p.pts[p.pts.length - 1], loops[i].pts)) continue;
+      let hit = 0;
+      for (const q of p.pts) if (inside(q, loops[i].pts)) hit++;
+      if (hit / p.pts.length >= 0.15) { slash[i] = true; portUsed[k] = true; break; }
+    }
+  }
+  // 交 / 触：根圈两两
+  const rel = [];
+  for (let a = 0; a < roots.length; a++) for (let b = a + 1; b < roots.length; b++) {
+    const la = loops[roots[a]].pts, lb = loops[roots[b]].pts;
+    let fa = 0, fb = 0;
+    for (const q of la) if (inside(q, lb)) fa++;
+    for (const q of lb) if (inside(q, la)) fb++;
+    fa /= la.length; fb /= lb.length;
+    if (fa >= 0.10 && fb >= 0.10 && fa <= 0.90 && fb <= 0.90) rel.push([a, b, 'and']);
+    else if (fa < 0.05 && fb < 0.05) {
+      let dmin = 1e9;
+      for (const q of la) { const d = distToPoly(q, lb); if (d < dmin) dmin = d; }
+      if (dmin < 0.06 * rMean) rel.push([a, b, 'or']);
+    }
+  }
+  let not = 0, and = 0, or = 0, leftPorts = 0;
+  for (let i = 0; i < m; i++) if (slash[i]) not++;
+  for (const r of rel) { if (r[2] === 'and') and++; else or++; }
+  for (let k = 0; k < ports.length; k++) if (!portUsed[k]) leftPorts++;
+  return { slash, rel, roots, children, seal, leftPorts, not, and, or };
+}
+
+/* 图式项（pretty）：由 inkLogic 的读数还原 —— 与 tools/sigil_parse.js 的 tree、
+   tools/sigil_term.js 的 pretty 逐字相同（29/29 互逆）。 */
+function inkTerm(LG, A) {
+  const tensor = (a, b) => ({ op: 'tensor', a, b });
+  const termOfLoop = i => {
+    const ring = { op: 'loop', sealed: !!LG.seal[i] };
+    const ch = LG.children[i];
+    if (!ch.length) return ring;
+    return { op: 'nest', ring, inner: ch.map(termOfLoop).reduce(tensor) };
+  };
+  const termOfRoot = a => {
+    const i = LG.roots[a];
+    const t = termOfLoop(i);
+    return LG.slash[i] ? { op: 'not', a: t } : t;
+  };
+  const used = new Array(LG.roots.length).fill(false);
+  const parts = [];
+  for (let a = 0; a < LG.roots.length; a++) {
+    if (used[a]) continue;
+    const e = LG.rel.find(r => !used[r[0]] && !used[r[1]] && (r[0] === a || r[1] === a));
+    used[a] = true;
+    if (e) {
+      const b = e[0] === a ? e[1] : e[0];
+      used[b] = true;
+      parts.push({ op: e[2], a: termOfRoot(a), b: termOfRoot(b) });
+    } else parts.push(termOfRoot(a));
+  }
+  let term = parts.length ? parts.reduce(tensor) : null;
+  if (LG.leftPorts) {
+    let pt = { op: 'port' };
+    for (let i = 1; i < LG.leftPorts; i++) pt = tensor(pt, { op: 'port' });
+    term = term ? tensor(term, pt) : pt;
+  }
+  if (A >= 3 && term) term = { op: 'rep', n: A, a: term };
+  return term ? sigPretty(term) : '∅';
+}
+
+/* 图式项的 pretty（tools/sigil_term.js pretty 的运行时最小实现；也用于 satTerm 的拒收码）。 */
+function sigPretty(t) {
+  if (t.op === 'rep') return 'Rep(' + t.n + ', ' + sigPretty(t.a) + ')';
+  if (t.op === 'not') return 'Not(' + sigPretty(t.a) + ')';
+  if (t.op === 'and') return 'And(' + sigPretty(t.a) + ', ' + sigPretty(t.b) + ')';
+  if (t.op === 'or') return 'Or(' + sigPretty(t.a) + ', ' + sigPretty(t.b) + ')';
+  if (t.op === 'tensor') {
+    const items = [];
+    (function walk(x) { if (x.op === 'tensor') { walk(x.a); walk(x.b); } else items.push(x); })(t);
+    const parts = [];
+    let i = 0;
+    while (i < items.length) {
+      if (items[i].op === 'port') {
+        let j = i;
+        while (j < items.length && items[j].op === 'port') j++;
+        parts.push('Port' + (j - i > 1 ? '×' + (j - i) : ''));
+        i = j;
+      } else { parts.push(sigPretty(items[i])); i++; }
+    }
+    return parts.join(' ⊗ ');
+  }
+  if (t.op === 'port') return 'Port';
+  if (t.op === 'loop') return t.sealed ? 'Seal(Loop)' : 'Loop';
+  if (t.op === 'nest') {
+    const self = t.ring.sealed ? 'Seal(Loop)' : 'Loop';
+    const inner = t.inner;
+    if (inner.op === 'loop' || inner.op === 'nest') {
+      const c = sigPretty(inner);
+      if (!t.ring.sealed && c === 'Loop') return 'Nest(2, Loop)';
+      if (t.ring.sealed && c === 'Seal(Loop)') return 'Seal(Nest(2, Loop))';
+      const m = /^Nest\((\d+), Loop\)$/.exec(c);
+      if (!t.ring.sealed && m) return 'Nest(' + (Number(m[1]) + 1) + ', Loop)';
+      const ms = /^Seal\(Nest\((\d+), Loop\)\)$/.exec(c);
+      if (t.ring.sealed && ms) return 'Seal(Nest(' + (Number(ms[1]) + 1) + ', Loop))';
+      return 'Nest(' + self + ', ' + c + ')';
+    }
+    return 'Nest(' + self + ', ' + sigPretty(inner) + ')';
+  }
+  return '?';
+}
+
 /* ---- 测量 ----
    全部按弧长加权。每一项都能追到 theory 的一个量，且"关掉时逐位不变"：
    没有墨迹就没有测量，没有测量就不改参数。 */
@@ -2722,6 +2899,8 @@ function measureInk(strokes) {
     const anchor = { x: anchorX, y: anchorY };
     for (const ps of closedRuns) if (inPoly(anchor, ps)) sealCount++;
   }
+  /* ---- 5c. 逻辑拓扑（v1.6）：划 / 交 / 触 —— 判据在 inkLogic（parser 共用同一份）---- */
+  const LG = inkLogic(strokes, rMean);
   let ax = 0, ay = 0;
   for (const p of pts) if (p.r > 1e-6) { ax += p.w * p.dx / p.r; ay += p.w * p.dy / p.r; }
   const aim = Math.hypot(ax, ay) / W;
@@ -3371,6 +3550,8 @@ function measureInk(strokes) {
     // 读数
     strokeCount, arc, cx, cy, rMean, rStd,
     anisoRaw, axisRaw, aim, gap: gapMin, loops, nestDepth, sealCount, fillCov, curv, chir, closed, hollow,
+    // v1.6 逻辑拓扑（划 / 交 / 触）的个数：能力之外的第三类读数（只读结构，不碰相态与形态）
+    logic: { not: LG.not, and: LG.and, or: LG.or },
     AH, PH, bestM, bestA, specPeak, peakM, hasStruct,
     stress, struct, charge, burst, loop, dilute, bond,
     seed,
@@ -3460,6 +3641,9 @@ function measureInk(strokes) {
     sigma:  1.2 + 4.0 * (1 - bond),
     life:   1.2 + 2.4 * bond
   };
+  /* v1.6：图式项（pretty）—— 与 tools/sigil_parse.js 的 tree 逐字相同（29/29 互逆）：
+     划 / 交 / 触 在墨迹上读成 Not / And / Or；它同时是 lowerSigil 带出的事件字段。 */
+  M.term = inkTerm(LG, flowerTraits(M).petals);
   return M;
 }
 
@@ -4197,8 +4381,12 @@ function sigilCaps(M) {
   const N = M && M.nestDepth ? M.nestDepth : 0;
   const A = tr ? tr.petals : 0;
   const S = M && M.sealCount ? M.sealCount : 0;
+  // v1.6 逻辑拓扑：划 / 交 / 触 的个数（M.logic，来自 inkLogic）；term 是图式项的 pretty
+  const G = M && M.logic ? M.logic : null;
   return {
     C, P, N, A, S, traits: tr,
+    not: G ? G.not : 0, and: G ? G.and : 0, or: G ? G.or : 0,
+    term: M && M.term ? M.term : null,
     ok: !!(M && M.closed && C >= GENERATE_MIN.loops &&
            P >= GENERATE_MIN.open && N >= GENERATE_MIN.nest && A >= GENERATE_MIN.petals),
     seal: S >= GENERATE_MIN.seal,
@@ -4271,7 +4459,9 @@ const world = {
    worldReceiveEvent(ev) 是接收方（WORLD.md §4.2）：只看事件 + 账本，不再读墨迹。 */
 function lowerManifest(M) {
   // v1.4：事件带参数向量（readParams）—— 世界只认事件里的读数，不再碰墨迹。
-  return { kind: 'Manifest', event: 'FieldSpec', spectrum: M, params: readParams(M), seed: M ? M.seed : 0 };
+  // v1.6：事件带出逻辑拓扑（logic = 划/交/触 的个数）与图式项（term：Not / And / Or 的 pretty）。
+  return { kind: 'Manifest', event: 'FieldSpec', spectrum: M, params: readParams(M), seed: M ? M.seed : 0,
+           logic: M && M.logic ? M.logic : { not: 0, and: 0, or: 0 }, term: M && M.term ? M.term : null };
 }
 
 function lowerSigil(M, kind, opts) {
@@ -4281,12 +4471,14 @@ function lowerSigil(M, kind, opts) {
   const z = opts.z !== undefined ? opts.z : world.plot.z;
   if (kind === 'Manifest') return { ok: true, ev: lowerManifest(M) };
   if (!M) return { ok: false, why: 'no spectrum' };
+  const logic = M.logic || { not: 0, and: 0, or: 0 };
   if (kind === 'Generate') {
     const ch = generateCharter(M);
     if (!ch.ok) return { ok: false, why: ch.missing.join('，') };
     return {
       ok: true, caps: ch.caps, traits: ch.traits,
-      ev: { kind: 'Generate', spectrum: M, params: readParams(M), seed: M.seed, payload, x, z }
+      ev: { kind: 'Generate', spectrum: M, params: readParams(M), seed: M.seed, payload, x, z,
+            logic, term: M.term || null }
     };
   }
   if (kind === 'Alter' || kind === 'Move' || kind === 'Destroy') {
@@ -4295,6 +4487,7 @@ function lowerSigil(M, kind, opts) {
     return {
       ok: true, caps,
       ev: { kind, spectrum: M, params: readParams(M), seed: M.seed, payload, x, z,
+            logic, term: M.term || null,
             destX: opts.destX !== undefined ? opts.destX : x,
             destZ: opts.destZ !== undefined ? opts.destZ : z }
     };
@@ -4369,6 +4562,323 @@ function worldReceive(M) {
   const lo = lowerSigil(M, 'Generate', {});
   if (!lo.ok) { world.last = { ok: false, why: lo.why }; return false; }
   return worldReceiveEvent(lo.ev);
+}
+
+/* ================================================================
+   v1.8 运行时接上 v1.6 / v1.7（SIGIL_CORE.md §2 / §3 / §4.2；与 tools/sigil_core.js 同一套语义）
+     · 逻辑拓扑：M.logic（inkLogic）+ M.term（inkTerm）—— 划 / 交 / 触 → Not / And / Or；
+       图式项本身是公式（sgSatTerm：原子 = 图样本，v ⊒ prof(P) 五个拓扑读数逐项 ≥）。
+     · 程序层：SP（for / seq / 算术 / count）、SQ（holds ∧ ∨ ¬）、SL（atom ∧ ∨ ¬）、
+       sgSat / sgGuard / sgEv / sgRun。
+     · 值：sigil（带 M 的测量 / 不带 M 的图式项）| event（lowerSigil 的事件）| field（Manifest）|
+       batch（事件批，按序交世界）| closure | 数。
+     · call 接运行时已有的动词：manifest / generate / alter / move / destroy（→ lowerManifest / lowerSigil）。
+     诚实边界：运行时世界（WORLD.md v0：一块地一株花）没有 Ward / Temper —— 它们只在参考核心的名录里；
+       递归 / while / pair 仍不做（总函数；for 有界 64 步）。
+   ================================================================ */
+const SG = {   // 图式项（可画层 S）的最小运行时：构造子（与 tools/sigil_term.js 同义）
+  loop: { op: 'loop', sealed: false },
+  sealed: { op: 'loop', sealed: true },
+  port: { op: 'port' },
+  tensor: (a, b) => ({ op: 'tensor', a, b }),
+  nest: (ring, inner) => ({ op: 'nest', ring, inner }),
+  rep: (n, a) => ({ op: 'rep', n, a }),
+  not: a => ({ op: 'not', a }),
+  and: (a, b) => ({ op: 'and', a, b }),
+  or: (a, b) => ({ op: 'or', a, b }),
+  ports: n => { let t = SG.port; for (let i = 1; i < n; i++) t = SG.tensor(t, SG.port); return t; },
+};
+const SG_FULL = { rings: 3, flow: 8, depth: 3, fold: 8, seal: 3 };   // 满刻度 = 法阵
+const SG_DIAL = { C: 'rings', P: 'flow', N: 'depth', A: 'fold', S: 'seal' };
+const SG_EPS = 1e-9;
+const SG_CMP = {
+  '=': (a, b) => Math.abs(a - b) < SG_EPS,
+  '>': (a, b) => a > b + SG_EPS,
+  '>=': (a, b) => a >= b - SG_EPS,
+  '<': (a, b) => a < b - SG_EPS,
+  '<=': (a, b) => a <= b + SG_EPS,
+};
+const SG_MAX = 64;   // for 的燃料上限（总函数，不会转死）
+
+const SL = {   // 公式 L（读数上的断言）
+  atom: (d, cmp, k, code) => ({ op: 'atom', d, cmp, k, code: code || null }),
+  and: (...xs) => ({ op: 'and', xs }),
+  or: (...xs) => ({ op: 'or', xs }),
+  not: (x, code) => ({ op: 'not', x, code: code || null }),
+};
+const SQ = {   // 逻辑语句 Q（程序层的条件）
+  holds: (x, f) => ({ op: 'holds', x, f }),
+  and: (...xs) => ({ op: 'and', xs }),
+  or: (...xs) => ({ op: 'or', xs }),
+  not: x => ({ op: 'not', x }),
+};
+const SP = {   // 程序项 P（施法层）
+  v: x => ({ op: 'var', x }),
+  lam: (x, body) => ({ op: 'lam', x, body }),
+  app: (f, a) => ({ op: 'app', f, a }),
+  let: (x, e, body) => ({ op: 'let', x, e, body }),
+  if: (cond, a, b) => ({ op: 'if', cond, a, b }),
+  call: (name, ...args) => ({ op: 'call', name, args }),
+  lit: v => ({ op: 'lit', v }),
+  for: (x, lo, hi, body) => ({ op: 'for', x, lo, hi, body }),
+  seq: (a, b) => ({ op: 'seq', a, b }),
+  bin: (f, a, b) => ({ op: 'bin', f, a, b }),
+  count: (x, dial) => ({ op: 'count', x, dial }),
+};
+
+function sgRefuse(code, node) {
+  const e = new Error('refused: ' + code);
+  e.code = code; e.node = node || null;
+  return e;
+}
+function sgIsSigil(t) {
+  if (!t) return false;
+  switch (t.op) {
+    case 'loop': case 'port': case 'tensor': case 'nest': case 'rep': return true;
+    case 'not': return sgIsSigil(t.a);
+    case 'and': case 'or': return sgIsSigil(t.a) && sgIsSigil(t.b);
+    default: return false;
+  }
+}
+function sgOuter(t) {
+  if (!t) return null;
+  if (t.op === 'loop') return t;
+  if (t.op === 'nest') return t.ring;
+  if (t.op === 'rep') return sgOuter(t.a);
+  return null;
+}
+function sgProf(t) {
+  switch (t.op) {
+    case 'loop': return { C: 1, P: 0, N: 1, A: 0, S: t.sealed ? 1 : 0 };
+    case 'port': return { C: 0, P: 1, N: 0, A: 0, S: 0 };
+    case 'tensor': case 'and': case 'or': {
+      const a = sgProf(t.a), b = sgProf(t.b);
+      return { C: a.C + b.C, P: a.P + b.P, N: Math.max(a.N, b.N), A: Math.max(a.A, b.A), S: a.S + b.S };
+    }
+    case 'nest': {
+      const c = sgProf(t.inner);
+      return { C: c.C + 1, P: c.P, N: c.N + 1, A: c.A, S: c.S + (t.ring.sealed ? 1 : 0) };
+    }
+    case 'rep': {
+      const c = sgProf(t.a);
+      return { C: c.C, P: c.P, N: c.N, A: t.n >= 3 ? Math.max(c.A, t.n) : c.A, S: c.S };
+    }
+    case 'not': {
+      const c = sgProf(t.a);
+      return { C: c.C, P: c.P + 1, N: c.N, A: c.A, S: c.S };
+    }
+    default: throw new Error('not a sigil term: ' + t.op);
+  }
+}
+function sgUnrealizable(t) {
+  switch (t.op) {
+    case 'loop': case 'port': return null;
+    case 'tensor': return sgUnrealizable(t.a) || sgUnrealizable(t.b);
+    case 'rep': return sgUnrealizable(t.a);
+    case 'not': return sgOuter(t.a) ? sgUnrealizable(t.a) : 'not needs a loop';
+    case 'and': case 'or':
+      return (!sgOuter(t.a) || !sgOuter(t.b)) ? t.op + ' needs two loops'
+        : (sgUnrealizable(t.a) || sgUnrealizable(t.b));
+    case 'nest': {
+      if (!t.ring || t.ring.op !== 'loop') return 'nest ring must be a loop';
+      const w = sgUnrealizable(t.inner);
+      if (w) return w;
+      return (!t.ring.sealed && sgProf(t.inner).S > 0) ? 'seal inside an unsealed ring' : null;
+    }
+    default: return 'not a sigil term: ' + t.op;
+  }
+}
+// 调参：拓扑五维（prof）永远有；带测量 M 时并入 readParams(M) 的几何 / 谱 / 物质 / 材质（26 维）
+function sgDials(prof, M) {
+  const d = {};
+  for (const k of Object.keys(SG_FULL)) d[k] = prof[SG_DIAL[k]] / SG_FULL[k];
+  if (M) Object.assign(d, readParams(M));
+  return d;
+}
+// 逻辑语句（公式）：图式项本身也是公式（划 ¬ / 交 ∧ / 触 ∨）
+function sgSat(f, d) {
+  if (sgIsSigil(f)) return sgSatTerm(f, d);
+  switch (f.op) {
+    case 'atom': return SG_CMP[f.cmp](d[f.d], f.k);
+    case 'and': return f.xs.every(x => sgSat(x, d));
+    case 'or': return f.xs.some(x => sgSat(x, d));
+    case 'not': return !sgSat(f.x, d);
+    default: throw new Error('bad formula: ' + f.op);
+  }
+}
+function sgSatTerm(t, d) {
+  switch (t.op) {
+    case 'not': return !sgSatTerm(t.a, d);
+    case 'and': return sgSatTerm(t.a, d) && sgSatTerm(t.b, d);
+    case 'or': return sgSatTerm(t.a, d) || sgSatTerm(t.b, d);
+    default: {
+      const p = sgProf(t);
+      for (const k of Object.keys(SG_DIAL)) {
+        const v = d[SG_DIAL[k]];
+        if (!(v + SG_EPS >= p[k] / SG_FULL[SG_DIAL[k]])) return false;
+      }
+      return true;
+    }
+  }
+}
+// 守卫：公式里第一个不成立的原子 → 它的拒收码（次序 = 公式里写的次序）
+function sgGuard(f, d, name) {
+  if (sgIsSigil(f)) return sgGuardTerm(f, d);
+  switch (f.op) {
+    case 'atom': return sgSat(f, d) ? null : (f.code || 'not satisfied').replace('{name}', name || '');
+    case 'and': {
+      for (const x of f.xs) { const r = sgGuard(x, d, name); if (r) return r; }
+      return null;
+    }
+    case 'or': {
+      for (const x of f.xs) if (sgGuard(x, d, name) === null) return null;
+      return f.xs.length ? sgGuard(f.xs[0], d, name) : 'no match';
+    }
+    case 'not': return sgGuard(f.x, d, name) === null ? (f.code || 'not satisfied').replace('{name}', name || '') : null;
+    default: throw new Error('bad formula: ' + f.op);
+  }
+}
+// 图式项当协议：拒收码 = 第一个不成立的图（not satisfied: <pretty>）
+function sgGuardTerm(t, d) {
+  switch (t.op) {
+    case 'not': return sgSatTerm(t.a, d) ? 'not satisfied: ' + sigPretty(t) : null;
+    case 'and': {
+      for (const x of [t.a, t.b]) { const r = sgGuardTerm(x, d); if (r) return r; }
+      return null;
+    }
+    case 'or': {
+      for (const x of [t.a, t.b]) if (sgGuardTerm(x, d) === null) return null;
+      return sgGuardTerm(t.a, d);
+    }
+    default: return sgSatTerm(t, d) ? null : 'not satisfied: ' + sigPretty(t);
+  }
+}
+function sgHolds(q, env) {
+  switch (q.op) {
+    case 'holds': {
+      const v = env[q.x];
+      if (!v || v.shape !== 'sigil') throw sgRefuse('not a diagram');
+      return sgSat(q.f, v.dials || sgDials(v.prof, v.M || null));
+    }
+    case 'and': return q.xs.every(x => sgHolds(x, env));
+    case 'or': return q.xs.some(x => sgHolds(x, env));
+    case 'not': return !sgHolds(q.x, env);
+    default: throw new Error('bad condition: ' + q.op);
+  }
+}
+// 图式项 → 值（不带 M：只有拓扑五维的调参；要场 / 事件必须有墨迹测量）
+function sgEvalTerm(t) {
+  const why = sgUnrealizable(t);
+  if (why) throw sgRefuse('unrealizable: ' + why, t);
+  const p = sgProf(t);
+  return { shape: 'sigil', M: null, prof: p, dials: sgDials(p, null), term: t };
+}
+// 带墨迹测量的图式值：prof = 能力计数（C/P/N/A/S），dials = readParams(M)（26 维）
+function sgSigil(M) {
+  const c = sigilCaps(M);
+  const prof = { C: c.C, P: c.P, N: c.N, A: c.A, S: c.S };
+  return { shape: 'sigil', M, prof, dials: readParams(M), term: M ? M.term : null };
+}
+// 动词：运行时的五个（manifest = FieldSpec 场，不写账本；其余四个 = WorldEvent）
+function sgCall(name, args) {
+  const v = args[0];
+  if (name === 'manifest') {
+    if (!v || v.shape !== 'sigil') throw sgRefuse('not a diagram');
+    return { shape: 'field', ev: lowerManifest(v.M) };
+  }
+  if (name !== 'generate' && name !== 'alter' && name !== 'move' && name !== 'destroy')
+    throw sgRefuse('no such spell: ' + name);
+  if (!v || v.shape !== 'sigil') throw sgRefuse('not a diagram');
+  if (!v.M) throw sgRefuse('no measure');   // 场与事件都要墨迹测量：图式项字面量只有拓扑五维
+  let lo;
+  if (name === 'generate') lo = lowerSigil(v.M, 'Generate', { payload: 1.0 });
+  else if (name === 'alter') lo = lowerSigil(v.M, 'Alter', { payload: args[1] });
+  else if (name === 'destroy') lo = lowerSigil(v.M, 'Destroy', { payload: args[1] });
+  else {
+    const d = args[1] || { x: world.plot.x, z: world.plot.z };
+    lo = lowerSigil(v.M, 'Move', { destX: d.x, destZ: d.z });
+  }
+  if (!lo.ok) throw sgRefuse(lo.why);
+  return { shape: 'event', ev: lo.ev };
+}
+function sgNum(v, t) {
+  if (typeof v !== 'number' || !isFinite(v)) throw sgRefuse('not a number', t);
+  return v;
+}
+function sgCollect(v, items) {
+  if (v && v.shape === 'event') items.push(v);
+  else if (v && v.shape === 'batch') items.push.apply(items, v.items);
+}
+// 求值（纯）：图式项 → 值；程序项 → 值 / 事件；效果只在 sgRun 里发生
+function sgEv(t, env) {
+  env = env || {};
+  if (sgIsSigil(t)) return sgEvalTerm(t);
+  switch (t.op) {
+    case 'var':
+      if (!Object.prototype.hasOwnProperty.call(env, t.x)) throw sgRefuse('unbound port ' + t.x, t);
+      return env[t.x];
+    case 'lam': return { shape: 'closure', x: t.x, body: t.body, env: env };
+    case 'app': {
+      const f = sgEv(t.f, env);
+      if (f.shape !== 'closure') throw sgRefuse('not a function', t);
+      const a = sgEv(t.a, env);
+      return sgEv(f.body, Object.assign({}, f.env, { [f.x]: a }));
+    }
+    case 'let': {
+      const v = sgEv(t.e, env);
+      return sgEv(t.body, Object.assign({}, env, { [t.x]: v }));
+    }
+    case 'if': return sgHolds(t.cond, env) ? sgEv(t.a, env) : sgEv(t.b, env);
+    case 'call': return sgCall(t.name, t.args.map(a => sgEv(a, env)));
+    case 'lit': return t.v;
+    // for i in lo..hi do P：界整数化（lo 向上、hi 向下）；≤64 步；体是事件 → 批；0 次 → null
+    case 'for': {
+      const lo = Math.ceil(sgNum(sgEv(t.lo, env), t)), hi = Math.floor(sgNum(sgEv(t.hi, env), t));
+      if (hi - lo + 1 > SG_MAX) throw sgRefuse('too many iterations', t);
+      const items = []; let last = null;
+      for (let i = lo; i <= hi; i++) {
+        const v = sgEv(t.body, Object.assign({}, env, { [t.x]: i }));
+        sgCollect(v, items); last = v;
+      }
+      return items.length ? { shape: 'batch', items } : last;
+    }
+    // seq(a, b)：a 先、b 后；两者的事件按序成批，否则返回 b 的值
+    case 'seq': {
+      const items = [];
+      const a = sgEv(t.a, env), b = sgEv(t.b, env);
+      sgCollect(a, items); sgCollect(b, items);
+      return items.length ? { shape: 'batch', items } : b;
+    }
+    // 算术（只对数字；除零拒收）
+    case 'bin': {
+      const a = sgNum(sgEv(t.a, env), t), b = sgNum(sgEv(t.b, env), t);
+      switch (t.f) {
+        case '+': return a + b;
+        case '-': return a - b;
+        case '*': return a * b;
+        case '/':
+          if (b === 0) throw sgRefuse('division by zero', t);
+          return a / b;
+        default: throw new Error('bad op: ' + t.f);
+      }
+    }
+    // count(v, dial)：读数还原成整数 —— 'fold'→A（瓣）、'rings'→C、'flow'→P、'depth'→N、'seal'→S
+    case 'count': {
+      const v = env[t.x];
+      if (!v || v.shape !== 'sigil') throw sgRefuse('not a diagram', t);
+      if (!Object.prototype.hasOwnProperty.call(SG_FULL, t.dial)) throw sgRefuse('no such count: ' + t.dial, t);
+      const d = v.dials || sgDials(v.prof, v.M || null);
+      return Math.round(d[t.dial] * SG_FULL[t.dial]);
+    }
+    default: throw new Error('bad term: ' + t.op);
+  }
+}
+// 跑一个值：事件 → 世界接收（按序）；批 → 逐个接收；场 / null / 数 → 不写账本
+function sgRun(v) {
+  if (!v) return [];
+  if (v.shape === 'event') return [worldReceiveEvent(v.ev)];
+  if (v.shape === 'batch') return v.items.map(e => worldReceiveEvent(e.ev));
+  return [];
 }
 
 /* R1–R5 的逐帧版本（与 SpellWorld.StepPlant 同序：蒸发 → 喝/健康/膨压 → 渴死 →
