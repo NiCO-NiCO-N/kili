@@ -1,10 +1,6 @@
-// 生成门槛的结构性验证（v9.1 / P21.2 理论，§7.7；v9.2 加第四条嵌套）：
-//   2 闭（界 + 内里：至少两条自身闭合的笔）
-//   2 开（流：进 / 出；P = StrokeCount − ClosedLoops ≥ 2 —— v9.1 起门槛直接查开放笔，不再查总笔数 ≥ 4）
-//   2 嵌套（界里的界：NestDepth ≥ 2 —— v9.2 / P2.5；两并排圆 = 1，被拒「rings within rings」）
-//   1 折（分化：角向主导阶 m ≥ 3）
-// 封（SealCount ≥ 1）是另一条能力（Alter / Move / Destroy），不属于生成门槛。
-// 少任何一条 → 按对应拒收码拒收；满足门槛的手绘变体（不同圈数 / 臂数 / 半径 / 旋转 / 缩放 / 抖动）→ 接收，瓣数 = 臂数。
+// v1.19：生成门槛 GENERATE_MIN 已删（原：2 闭 / 2 开 / 2 嵌套 / 3 瓣）——
+//   本探针改为验证「无门槛」：所有测得到的墨迹（含少圈 / 少臂 / 无折 / 并排）都能生成
+//   （generateCharter.ok = true，missing 为空）；封（SealCount ≥ 1）仍只决定 Alter / Move / Destroy / Ward。
 // 用法：node tools/sigil_probe.js
 const fs = require('fs');
 const path = require('path');
@@ -39,12 +35,12 @@ function grabConst(name) {
 
 const NAMES = ['clamp', 'sm01', 'topSpec', 'cholSolve', 'resampleStroke', 'inkLogic', 'inkTerm', 'sigPretty', 'measureInk',
   'ringPts', 'starPts', 'wGrowth', 'flowerTraits', 'sigilCaps', 'generateCharter'];
-const block = NAMES.map(grab).join('\n\n') + '\n\n' + grabConst('WRULES') + '\n' + grabConst('GENERATE_MIN') +
+const block = NAMES.map(grab).join('\n\n') + '\n\n' + grabConst('WRULES') +
   '\n' + grabConst('TERRAINS');
 
 const QS = { get: k => (k === 'nl' ? '5' : k === 'jit' ? '0' : null) };
 const P = { texW: 1.0 };
-const F = new Function('QS', 'P', block + '\nreturn {' + NAMES.join(', ') + ', WRULES, GENERATE_MIN};')(QS, P);
+const F = new Function('QS', 'P', block + '\nreturn {' + NAMES.join(', ') + ', WRULES};')(QS, P);
 
 function line(x0, y0, x1, y1, n) {
   n = n || 24;
@@ -146,10 +142,10 @@ const cases = [
   ['两并排圆+两臂（并排非嵌套 → rings within rings）', sideBySide(), false],
 ];
 
-const cols = ['case', 'loops', 'open', 'strokes', 'N', 'S', 'petals', 'bestA', 'canGen', 'miss', 'pred'];
+const cols = ['case', 'loops', 'open', 'strokes', 'N', 'S', 'petals', 'bestA', 'canGen', 'miss'];
 console.log(cols.join('\t'));
 let bad = 0;
-for (const [name, ink, pred] of cases) {
+for (const [name, ink] of cases) {
   const M = F.measureInk(ink);
   const tr = F.flowerTraits(M);
   const ch = F.generateCharter(M);
@@ -158,9 +154,8 @@ for (const [name, ink, pred] of cases) {
     case: name, loops: M.loops, open, strokes: M.strokeCount,
     N: M.nestDepth || 0, S: M.sealCount || 0, petals: tr.petals,
     bestA: tr.bestA, canGen: ch.ok ? 'YES' : 'no', miss: ch.missing.join(' / ') || '—',
-    pred: pred === null ? '?' : (pred ? 'YES' : 'no'),
   };
-  if (pred !== null && ((pred && !ch.ok) || (!pred && ch.ok))) bad++;
+  if (!ch.ok || ch.missing.length) bad++;   // v1.19：无门槛 —— 全部都应可生成
   console.log(cols.map(c => typeof row[c] === 'number' ? row[c].toFixed(3) : String(row[c])).join('\t'));
 }
-console.log('\n不符预测: ' + bad + ' / ' + cases.filter(c => c[2] !== null).length);
+console.log('\n不可生成（应 0，v1.19 无门槛）: ' + bad + ' / ' + cases.length);

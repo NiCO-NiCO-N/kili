@@ -1,13 +1,9 @@
 // 离线跑 flowerTraits + 生成资格（P21.2）：从 index.html 抠出测量代码 + 谱→花映射，
 // 对九个预设打一张表。与浏览器里跑的是同一段字符串（与 tools/measure_probe.js 同一套 grab）。
 //
-// P21.2 / v9.1 修正：生成是后期魔法。**不是所有预设都能开花** —— 只有「完整法阵」才能提交生成：
-//   容器（闭合笔数）  ≥ GENERATE_MIN.loops = 2 圈
-//   端口（开放笔数）  ≥ GENERATE_MIN.open  = 2（= strokeCount − loops；不是「总笔数 ≥ 4」）
-//   嵌套（包含链）    ≥ GENERATE_MIN.nest  = 2 层（v9.2 / P2.5：界里的界；两并排圆 = 1）
-//   有折              ≥ GENERATE_MIN.petals = 3 瓣（角向谱去底噪后 ≥ PetalFloor 的最大阶）
-// 封（v9.2 / P4）：S = sealCount（围住锚点的闭合笔）≥ GENERATE_MIN.seal = 1 ⇒ Alter / Move / Destroy（不授予 Generate）。
-// 其余预设世界一律拒收（castGenerate → worldReceive → false），只有场、没有花。
+// v1.19：生成门槛 GENERATE_MIN 已删（原 2 闭 / 2 开 / 2 嵌套 / 3 瓣）——
+//   任何测得到的墨迹都可生成（generateCharter.ok = 有测量即真，missing 恒空）。
+// 封（v9.2 / P4，保留）：S = sealCount（围住锚点的闭合笔）≥ 1 ⇒ Alter / Move / Destroy / Ward。
 const fs = require('fs');
 const path = require('path');
 
@@ -42,12 +38,12 @@ function grabConst(name) {
 const NAMES = ['clamp', 'sm01', 'topSpec', 'cholSolve', 'resampleStroke', 'inkLogic', 'inkTerm', 'sigPretty', 'measureInk',
   'twinPts', 'ringPts', 'starPts', 'spiralPts', 'ellPts', 'discPts', 'plumePts', 'sigilPts', 'emberPts',
   'wGrowth', 'flowerTraits', 'sigilCaps', 'generateCharter'];
-const block = NAMES.map(grab).join('\n\n') + '\n\n' + grabConst('WRULES') + '\n' + grabConst('GENERATE_MIN') +
+const block = NAMES.map(grab).join('\n\n') + '\n\n' + grabConst('WRULES') +
   '\n' + grabConst('TERRAINS');
 
 const QS = { get: k => (k === 'nl' ? '5' : k === 'jit' ? '0' : null) };
 const P = { texW: 1.0 };
-const F = new Function('QS', 'P', block + '\nreturn {' + NAMES.join(', ') + ', WRULES, GENERATE_MIN};')(QS, P);
+const F = new Function('QS', 'P', block + '\nreturn {' + NAMES.join(', ') + ', WRULES};')(QS, P);
 
 const P0 = {
   '环': [{ pts: F.ringPts(0.72) }],
@@ -91,5 +87,5 @@ for (const r of rows) {
     return String(v);
   }).join('\t'));
 }
-console.log('\n可生成（完整法阵）：' + rows.filter(r => r.canGen === 'YES').map(r => r.name + '(' + r.petals + '瓣)').join(' ') +
-  ' ; 世界拒收：' + rows.filter(r => r.canGen !== 'YES').map(r => r.name + '[' + r.miss + ']').join(' '));
+console.log('\n可生成（v1.19 无门槛：有测量即可）：' + rows.filter(r => r.canGen === 'YES').map(r => r.name + '(' + r.petals + '瓣)').join(' ') +
+  ' ; 不可生成：' + (rows.filter(r => r.canGen !== 'YES').map(r => r.name + '[' + r.miss + ']').join(' ') || '无'));

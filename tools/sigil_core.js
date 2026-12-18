@@ -755,12 +755,12 @@ console.log('== F. 参数 = 测量读数：拓扑 5（能力）+ 形态 16（场
     Object.keys(dials(v法阵.prof, v法阵.M)).length === 26 &&
     ['fill', 'bend', 'spin', 'stretch', 'spread', 'drift', 'cont', 'h1', 'h8', 'seed'].every(k => typeof d法阵[k] === 'number') &&
     PHASE_KEYS.every(k => typeof dials(v法阵.prof, v法阵.M)[k] === 'number') &&
-    Math.abs(d法阵.heat - 0.1661) < 1e-3 && Math.abs(d法阵.bond - 0.92) < 1e-12 &&
+    Math.abs(d法阵.heat - 0.5315) < 1e-3 && Math.abs(d法阵.bond - 0.15) < 1e-12 &&
     Math.abs(d法阵.crystal - 1) < 1e-12 && d法阵.plasma === 0 && d法阵.fluid === 0);
-  check('v1.18 带世界 9 数 → 30 维 = 26 墨迹 + 4 世界（量 1.00 / 粒 .55 / 纯 .60 / 时 0 = 土）；相态 5 键 = 墨迹推出（法阵 热 .166 / 键 .92 / 晶 1 / 浆 0 / 流 0），不是世界的 热 .25 / 键 .65 / 晶 .70',
+  check('v1.18/v1.19 带世界 9 数 → 30 维 = 26 墨迹 + 4 世界（量 1.00 / 粒 .55 / 纯 .60 / 时 0 = 土）；相态 5 键 = 墨迹推出（法阵 热 .5315 / 键 .15 / 晶 1 / 浆 0 / 流 0），不是世界的 热 .25 / 键 .65 / 晶 .70',
     Object.keys(d法阵).length === 30 &&
     ['mass', 'grain', 'purity', 'age'].every(k => Math.abs(d法阵[k] - TERRAINS.earth[k]) < 1e-12) &&
-    Math.abs(d法阵.heat - 0.1661) < 1e-3 && Math.abs(d法阵.bond - 0.92) < 1e-12 &&
+    Math.abs(d法阵.heat - 0.5315) < 1e-3 && Math.abs(d法阵.bond - 0.15) < 1e-12 &&
     Math.abs(d法阵.crystal - 1) < 1e-12 && d法阵.plasma === 0 && d法阵.fluid === 0 &&
     Math.abs(d法阵.mass - 1.00) < 1e-12 && Math.abs(d法阵.grain - 0.55) < 1e-12 &&
     Math.abs(d法阵.purity - 0.60) < 1e-12 && d法阵.age === 0);
@@ -782,11 +782,11 @@ console.log('== F. 参数 = 测量读数：拓扑 5（能力）+ 形态 16（场
     inkVal('羽流').dials.stretch > 0.4 && inkVal('羽流').dials.spin < 0 && d焰.spin > 0.8);
 
   // —— 相态 5 数由墨迹推出（v1.18）；量 / 粒 / 纯 / 时仍属世界 ——
-  check('v1.18 相态 5 数由墨迹推出（不是世界）：环 晶 1 / 盘 流 1 / 焰 流 1 热 .897 / 法阵 晶 1 热 .166 / 羽流 浆 .499 流 .501 / 涡 浆 1',
+  check('v1.18/v1.19 相态 5 数由墨迹推出（不是世界）：环 晶 1 / 盘 流 1 / 焰 流 1 热 .897 / 法阵 晶 1 热 .5315 / 羽流 浆 .499 流 .501 / 涡 浆 1',
     Math.abs(v环.dials.crystal - 1) < 1e-12 && v环.dials.fluid === 0 &&
     Math.abs(v盘.dials.fluid - 1) < 1e-12 && v盘.dials.crystal === 0 &&
     Math.abs(v焰.dials.fluid - 1) < 1e-12 && Math.abs(v焰.dials.heat - 0.897) < 1e-3 &&
-    Math.abs(v法阵.dials.crystal - 1) < 1e-12 && Math.abs(v法阵.dials.heat - 0.1661) < 1e-3 &&
+    Math.abs(v法阵.dials.crystal - 1) < 1e-12 && Math.abs(v法阵.dials.heat - 0.5315) < 1e-3 &&
     Math.abs(inkVal('羽流').dials.plasma - 0.4991) < 1e-3 && Math.abs(inkVal('羽流').dials.fluid - 0.5009) < 1e-3 &&
     Math.abs(v涡.dials.plasma - 1) < 1e-2);
   check('v1.18 换世界不改墨迹推出的相态 5 数（焰 流 1 在土 / 水 / 余烬都一样）；量 / 粒 / 纯 / 时跟着世界变：土 粒 .55 纯 .60 / 水 粒 .08 纯 .85 / 余烬 粒 .70 纯 .40',

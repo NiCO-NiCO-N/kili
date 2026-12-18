@@ -383,19 +383,19 @@
     </div>
   </div>
 
-  <!-- P21.2 / v9.1：生成不是点火的附带效果 —— 它是后期魔法：先要有一张**完整法阵**
-       （测量：回路 ≥ 2 圈 · 开放笔 ≥ 2 · 有折 ≥ 3 瓣 = 2 闭 + 2 开 + 1 折），再单独提交「生成」请求。
+  <!-- P21.2 / v9.1 / v1.19：生成不是点火的附带效果 —— 它是后期魔法：先要有一张**法阵**
+       （v1.19：生成门槛 GENERATE_MIN 已删 —— 任何测得到的墨迹都可提交「生成」），再单独提交「生成」请求。
        普通法术只是场（显现）。?flower=0 / ?world=0 时整组隐藏（金标）。 -->
   <div class="pgroup" id="genGroup">
     <h2>世界 · 生成花 <span id="genState">未点火</span></h2>
     <div class="hintline">
       <b>生成是后期魔法</b>：点火只是<b>显现</b>（场）。要让世界里长出一株花，
-      墨迹必须先是<b>完整法阵</b> —— 回路 ≥ 2 圈、开放笔 ≥ 2（多笔里至少两条不闭合的通道）、有折 ≥ 3 瓣（全测自墨迹，不看名字），
-      然后<b>单独提交「生成」请求</b>。夹具里只有完整法阵过门槛；其余世界一律拒收，只有场。
+      墨迹必须先是<b>法阵</b>（有测量），然后<b>单独提交「生成」请求</b>。
+      v1.19 起生成门槛已删 —— 任何测得到的墨迹都可生成；封（S ≥ 1）仍决定 Alter / Move / Destroy。
     </div>
     <div class="rowbtns" style="grid-template-columns:1fr">
       <button class="btn" id="inkGenerate" disabled
-              title="提交生成的请求（WORLD.md §4）：需完整法阵">以法阵施放 · 生成花</button>
+              title="提交生成的请求（WORLD.md §4）：有测量即可（v1.19 无门槛）">以法阵施放 · 生成花</button>
     </div>
   </div>
 
@@ -3814,32 +3814,30 @@ function measureInk(strokes) {
   for (let m = 1; m <= 16; m++) if (SA[m] > peakA) { peakA = SA[m]; peakM = m; }
   const specPeak = peakA / GAIN;         // 回到和 A_m 同量纲
   const hasStruct = specPeak >= 0.18;    // 与原来 hasLobes 同一阈值
-  /* v1.18（墨迹推出 5 数）：法阵（墨迹）自己推出相态 5 数（热 / 键 / 晶 / 浆 / 流）——
-     v1.15 的三组几何推导恢复（v1.16/v1.17 曾删去、归给世界 9 数）。世界 9 数仍持有
-     量 / 粒 / 纯 / 时（mass / grain / purity / age；之后由逻辑语法的法阵模块推出）。
+  /* v1.18 / v1.19（墨迹推出 5 数；v1.19 删掉三处与「火焰五数」硬互斥的机制）：
+     法阵（墨迹）自己推出相态 5 数（热 / 键 / 晶 / 浆 / 流）—— v1.16/v1.17 曾归给世界 9 数；
+     世界 9 数仍持有量 / 粒 / 纯 / 时（mass / grain / purity / age；之后由逻辑语法的法阵模块推出）。
      判据（全是 M 的纯函数，不看名字）：
-       heat  = (burst + loop) / dilute：stress 转向率 · struct 瓣幅 · charge 填充 · loop 闭合 · dilute 笔数摊薄
-       phase = [wCry, wPla, wFlu] / Σ：loopI 闭合+结构 → 晶；openI + cont → 浆；openI + fill → 流
-       bond  = 0.15 + 0.40·closed + 0.25·struct·peakM/4 + 0.12·(strokes−1)/2 */
+       heat  = burst + loop：stress 转向率 · struct 瓣幅 · charge 填充 · loop 闭合（v1.19 删 dilute 笔数摊薄）
+       phase = [wCry, wPla, wFlu] / Σ：loopI = 闭合笔数 / 总笔数（按笔数占比；v1.19 删全局 gapMin / aim）
+               → 晶（闭合笔占比 × 结构）；openI + cont → 浆；openI + fill → 流
+       bond  = 0.15（v1.19 删 closed / struct / 笔数三项加成 → 恒 .15）
+       v1.19 同时删掉生成门槛 GENERATE_MIN（loops / open / nest / petals / seal 五项检查）：
+       任何测得到的墨迹都可生成；封（seal ≥ 1）仍管 Alter / Move / Destroy / Ward。 */
   const stress = clamp(curv / 2.6, 0, 1);
   const struct = hasStruct ? clamp(specPeak / 0.40, 0, 1) : 0;
   const charge = clamp((fillCov - 0.45) * 2, 0, 1);
   const burst  = 0.62 * stress * (0.35 + 0.65 * struct) + 0.68 * charge;
   const loop   = closed ? 0.28 : 0;
-  const dilute = 1 + 0.22 * (strokeCount - 1);
-  const loopI = sm01((0.30 - gapMin) / 0.16) * sm01((0.42 - aim) / 0.20);
+  const loopI = strokeCount > 0 ? loops / strokeCount : 0;   // v1.19：按笔数占比（闭合笔数 / 总笔数）
   const openI = 1 - loopI;
-  const wCry = loopI * (0.55 + 0.45 * struct);          // 闭合 + 有结构 → 晶
+  const wCry = loopI * (0.55 + 0.45 * struct);          // 闭合笔占比 + 有结构 → 晶
   const wPla = openI * sm01((cont - 0.15) / 0.30);      // 开放 + 连续谱 → 浆
   const wFlu = openI * sm01((fillCov - 0.20) / 0.40);   // 开放 + 铺满   → 流
   const phSum = wCry + wPla + wFlu;
   const phK = 1 / Math.max(1e-6, phSum);
   const phase = [wCry * phK, wPla * phK, wFlu * phK];   // Σ = 1
-  const bond = clamp(
-    0.15
-    + 0.40 * (closed ? 1 : 0)
-    + 0.25 * (hasStruct ? clamp(peakM / 4, 0, 1) : 0)
-    + 0.12 * clamp((strokeCount - 1) / 2, 0, 1), 0, 1);
+  const bond = 0.15;                                    // v1.19：删 closed / struct / 笔数加成
 
   const M = {
     // 读数
@@ -3849,9 +3847,9 @@ function measureInk(strokes) {
     logic: { not: LG.not, and: LG.and, or: LG.or },
     AH, PH, bestM, bestA, specPeak, peakM, hasStruct,
     seed,
-    // v1.18：墨迹推出的相态 5 数（热 / 键 / 晶 / 浆 / 流）—— 几何判据见上
-    stress, struct, charge, burst, loop, dilute, bond, phase,
-    heat: clamp((burst + loop) / dilute, 0, 1),
+    // v1.18 / v1.19：墨迹推出的相态 5 数（热 / 键 / 晶 / 浆 / 流）—— 几何判据见上
+    stress, struct, charge, burst, loop, bond, phase,
+    heat: clamp(burst + loop, 0, 1),
     multi, c2x, c2y, s2, sep,
 
     // → 参数
@@ -4203,11 +4201,11 @@ function updateInkButtons() {
 
 /* ---- P21.2 / P3 / P4：世界 · 请求（WORLD.md §4 / SIGIL_LANG.md §4）----
    机制分两半：
-     ① 法阵资格（测）：完整法阵 = 回路 ≥ 2 圈 + 开放笔 ≥ 2 + 嵌套 ≥ 2 层 + 有折 ≥ 3 瓣（2 闭 + 2 开 + 界里的界 + 1 折，v9.2）；
+     ① 法阵资格（测）：v1.19 删 GENERATE_MIN（原 2 闭 + 2 开 + 嵌套 ≥ 2 + 折 ≥ 3 瓣）—— 有测量即可生成；
         封 = 围住锚点的闭合笔 ≥ 1 ⇒ 能力集合多出 Alter / Move / Destroy（P4）；
      ② 显式请求：castGenerate() / castSeal(kind) 单独向世界提交事件（点火只是显现）。
    lowering 分路（lowerSigil）：Manifest = FieldSpec（场）；其余四种 = WorldEvent（写世界）。
-   没有②就没有花 —— 普通法术只是场；有②但资格不够 → 世界拒收（不写账本）。
+   没有②就没有花 —— 普通法术只是场；v1.19 起无生成门槛（有②即可生成）。
    `?flower=0` 或 `?world=0` 时整个机制隐藏 + 不生效（金标逐位回 P20）。 */
 function castGenerate() {
   if (!(P.flowerW > 0.5 && P.world > 0.5)) return false;
@@ -4787,23 +4785,16 @@ function flowerTraits(M, st) {
   };
 }
 
-/* ---- P21.2 / v9.1 / v9.2：生成是后期魔法（WORLD.md §4.4 · SIGIL_LANG.md §3）----
-   不是点火就长花。花是世界里的一条新生命，对应的是一张**完整法阵**。
-   能力规则 = 2 闭 + 2 开 + 1 折 + 界里的界（四条全测自墨迹，不点名任何预设）：
-     ① 容器 C = 回路层数（闭合笔数）≥ 2（界 + 内里）
-     ② 端口 P = 开放笔 = strokeCount − loops ≥ 2（流：进 / 出）
-     ③ 嵌套 N = NestDepth ≥ 2（界里的界：圈里有圈；两并排圆 N=1 → 拒收，P2.5）
-     ④ 折   A = 角向占优阶（去底噪）≥ 3 瓣（分化）
-   v9.1 修正：第二条从「总笔数 ≥ 4」改为「开放笔 ≥ 2」—— loops ≥ 3 时两者不等价
-   （3 圈 + 1 笔闭三瓣 = 4 笔 4 回路 0 开放笔，旧门槛会误收；见 SIGIL_LANG §3.4）。
-   v9.2（P4）：封 S = SealCount（围住锚点的闭合笔数）≥ 1 ⇒ 能力集合多出 Alter / Move / Destroy
-   （不是生成规则的一部分；见 sigilCaps.seal）。
-   夹具里只有法阵（3 圈 + 8 辐条 = 11 笔 / 3 回路 / 8 开放笔 / 8 瓣 / 嵌套 3）过生成门槛。 */
-const GENERATE_MIN = { loops: 2, open: 2, nest: 2, petals: 3, seal: 1 };   // WORLD:
+/* ---- P21.2 / v9.1 / v9.2 / v1.19：生成门槛已删（WORLD.md §4.4 · SIGIL_LANG.md §3）----
+   不是点火就长花。花是世界里的一条新生命，对应的是一张**法阵**。
+   v1.19 删掉 GENERATE_MIN（原：回路 ≥ 2、开放笔 ≥ 2、嵌套 ≥ 2、瓣 ≥ 3）：
+   任何测得到的墨迹都可提交「生成」（sigilCaps.ok = 有测量即真；generateCharter 不再拒收 / 不再缺项）。
+   封 S = SealCount（围住锚点的闭合笔数）≥ 1 ⇒ 能力集合多出 Alter / Move / Destroy / Ward
+   （不是生成规则的一部分；见 sigilCaps.seal）。 */
 
 /* SIGIL_LANG §3：能力集合的计数 —— C = 容器（Loop）、P = 端口（Port）、N = 嵌套（Nest）、
    A = 折（Rep）、S = 封（Seal：围住锚点的闭合笔）。
-   ok = 生成资格（C/P/N/A）；seal = 封（S ≥ 1）⇒ Alter / Move / Destroy。 */
+   ok = 生成资格（v1.19：有测量即可，无门槛）；seal = 封（S ≥ 1）⇒ Alter / Move / Destroy。 */
 function sigilCaps(M, st) {
   const tr = M ? flowerTraits(M, st) : null;
   const C = M ? M.loops : 0;
@@ -4817,9 +4808,8 @@ function sigilCaps(M, st) {
     C, P, N, A, S, traits: tr,
     not: G ? G.not : 0, and: G ? G.and : 0, or: G ? G.or : 0,
     term: M && M.term ? M.term : null,
-    ok: !!(M && M.closed && C >= GENERATE_MIN.loops &&
-           P >= GENERATE_MIN.open && N >= GENERATE_MIN.nest && A >= GENERATE_MIN.petals),
-    seal: S >= GENERATE_MIN.seal,
+    ok: !!M,                 // v1.19：生成门槛已删（原 C/P/N/A 五项检查）
+    seal: S >= 1,            // 封 ≥ 1 ⇒ Alter / Move / Destroy / Ward
   };
 }
 
@@ -4858,18 +4848,8 @@ function readParams(M) {
 
 function generateCharter(M, st) {
   const caps = sigilCaps(M, st);
-  const missing = [];
-  if (!(M && M.closed && caps.C >= GENERATE_MIN.loops))
-    missing.push('回路 ' + caps.C + '/' + GENERATE_MIN.loops + ' 圈');
-  if (!(caps.P >= GENERATE_MIN.open))
-    missing.push('开放笔 ' + caps.P + '/' + GENERATE_MIN.open);
-  if (!(caps.A >= GENERATE_MIN.petals))
-    missing.push('折 ' + caps.A + '/' + GENERATE_MIN.petals + ' 瓣');
-  // 嵌套是回路的细化（NestDepth ≤ ClosedLoops）：其余三条都齐、它单独挡住时才列出，
-  // 免得「回路 1/2 圈」旁边再重复一条「嵌套 1/2 层」。夹具的缺项清单因此不变。
-  if (missing.length === 0 && !(caps.N >= GENERATE_MIN.nest))
-    missing.push('嵌套 ' + caps.N + '/' + GENERATE_MIN.nest + ' 层');
-  return { ok: missing.length === 0, missing, traits: caps.traits, caps };
+  // v1.19：生成门槛（GENERATE_MIN）已删 —— 有测量即可生成，不再缺项、不再拒收
+  return { ok: !!M, missing: [], traits: caps.traits, caps };
 }
 
 /* v1.10 / v1.16 / v1.17 世界 9 数与调质（与 tools/sigil_core.js 同一套数据 / 公式）：

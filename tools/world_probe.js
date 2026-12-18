@@ -48,12 +48,12 @@ const NAMES = ['clamp', 'sm01', 'topSpec', 'cholSolve', 'resampleStroke', 'inkLo
   'lowerManifest', 'lowerSigil',
   'worldReceiveEvent', 'worldReceive', 'stepPlant', 'wiltPlant', 'stepElement', 'tickWorld', 'worldAdvanceTo', 'castSeal'];
 const block = NAMES.map(grab).join('\n\n') + '\n\n' + grabConst('WRULES') + '\n' +
-  grabConst('GENERATE_MIN') + '\n' + grabConst('PHASE_KEYS') + '\n' + grabConst('TERRAINS') + '\n' +
+  grabConst('PHASE_KEYS') + '\n' + grabConst('TERRAINS') + '\n' +
   grabConst('world');
 const QS = { get: k => (k === 'nl' ? '5' : k === 'jit' ? '0' : null) };
 const P = { texW: 1.0 };
 const F = new Function('QS', 'P', 'STILL', block + '\nreturn {' + NAMES.join(', ') +
-  ', WRULES, world, GENERATE_MIN, PHASE_KEYS, TERRAINS};')(QS, P, false);
+  ', WRULES, world, PHASE_KEYS, TERRAINS};')(QS, P, false);
 
 // 测试夹具（不是产品预设：index.html 里已经没有任何预设）
 const FIXTURES = {
