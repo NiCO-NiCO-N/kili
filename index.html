@@ -3814,11 +3814,32 @@ function measureInk(strokes) {
   for (let m = 1; m <= 16; m++) if (SA[m] > peakA) { peakA = SA[m]; peakM = m; }
   const specPeak = peakA / GAIN;         // 回到和 A_m 同量纲
   const hasStruct = specPeak >= 0.18;    // 与原来 hasLobes 同一阈值
-  /* v1.16（逻辑翻正）/ v1.17（世界 9 数）：相态 5 数（热 / 键 / 晶 / 浆 / 流）与 量 / 粒 / 纯 / 时 都不从墨迹算 ——
-     它们属于世界（`plot.base`：地形给基底，也可直接设；9 数）；法阵的读数 = 它所在世界的 9 数（反映）。
-     墨迹只给拓扑 5（能力）+ 形态 16（场）。原来这里的三组推导整段删除：
-       stress/struct/charge/burst/loop/dilute → heat；loopI/cont/fill → phase（晶/浆/流）；
-       closed/struct/strokes → bond（时间轴与花谱的键）。旧夹具的相态读数随之删了。 */
+  /* v1.18（墨迹推出 5 数）：法阵（墨迹）自己推出相态 5 数（热 / 键 / 晶 / 浆 / 流）——
+     v1.15 的三组几何推导恢复（v1.16/v1.17 曾删去、归给世界 9 数）。世界 9 数仍持有
+     量 / 粒 / 纯 / 时（mass / grain / purity / age；之后由逻辑语法的法阵模块推出）。
+     判据（全是 M 的纯函数，不看名字）：
+       heat  = (burst + loop) / dilute：stress 转向率 · struct 瓣幅 · charge 填充 · loop 闭合 · dilute 笔数摊薄
+       phase = [wCry, wPla, wFlu] / Σ：loopI 闭合+结构 → 晶；openI + cont → 浆；openI + fill → 流
+       bond  = 0.15 + 0.40·closed + 0.25·struct·peakM/4 + 0.12·(strokes−1)/2 */
+  const stress = clamp(curv / 2.6, 0, 1);
+  const struct = hasStruct ? clamp(specPeak / 0.40, 0, 1) : 0;
+  const charge = clamp((fillCov - 0.45) * 2, 0, 1);
+  const burst  = 0.62 * stress * (0.35 + 0.65 * struct) + 0.68 * charge;
+  const loop   = closed ? 0.28 : 0;
+  const dilute = 1 + 0.22 * (strokeCount - 1);
+  const loopI = sm01((0.30 - gapMin) / 0.16) * sm01((0.42 - aim) / 0.20);
+  const openI = 1 - loopI;
+  const wCry = loopI * (0.55 + 0.45 * struct);          // 闭合 + 有结构 → 晶
+  const wPla = openI * sm01((cont - 0.15) / 0.30);      // 开放 + 连续谱 → 浆
+  const wFlu = openI * sm01((fillCov - 0.20) / 0.40);   // 开放 + 铺满   → 流
+  const phSum = wCry + wPla + wFlu;
+  const phK = 1 / Math.max(1e-6, phSum);
+  const phase = [wCry * phK, wPla * phK, wFlu * phK];   // Σ = 1
+  const bond = clamp(
+    0.15
+    + 0.40 * (closed ? 1 : 0)
+    + 0.25 * (hasStruct ? clamp(peakM / 4, 0, 1) : 0)
+    + 0.12 * clamp((strokeCount - 1) / 2, 0, 1), 0, 1);
 
   const M = {
     // 读数
@@ -3828,6 +3849,9 @@ function measureInk(strokes) {
     logic: { not: LG.not, and: LG.and, or: LG.or },
     AH, PH, bestM, bestA, specPeak, peakM, hasStruct,
     seed,
+    // v1.18：墨迹推出的相态 5 数（热 / 键 / 晶 / 浆 / 流）—— 几何判据见上
+    stress, struct, charge, burst, loop, dilute, bond, phase,
+    heat: clamp((burst + loop) / dilute, 0, 1),
     multi, c2x, c2y, s2, sep,
 
     // → 参数
@@ -3962,6 +3986,10 @@ function renderInkRead(M) {
       : '') +
     '覆盖 <b>' + M.fillCov.toFixed(2) + '</b>' +
     (M.hollow ? ' &nbsp; <span class="hit">空心</span>' : '') + '<br>' +
+    // v1.18：墨迹推出的相态 5 数（热 / 键 / 晶 / 浆 / 流）—— 几何推导见 measureInk
+    '相态 <b>热 ' + M.heat.toFixed(2) + '</b> 键 <b>' + M.bond.toFixed(2) + '</b>' +
+    ' 晶 ' + M.phase[0].toFixed(2) + ' 浆 ' + M.phase[1].toFixed(2) + ' 流 ' + M.phase[2].toFixed(2) +
+    ' <span class="miss">（墨迹推出）</span><br>' +
     // 壳：Abel 反演读出来的位置/厚度/权重。这一行本身就是「剖面从墨迹来」的证据 ——
     // 旧版这里只会显示 ρ0±spread 两个数，而那两个数对椭圆和法阵都是错的。
     (M.sh.on && M.sh.n > 0
@@ -3976,7 +4004,8 @@ function renderInkRead(M) {
     '剖面 <b>' + M.sh.samp.map(v => v.toFixed(2)).join('/') + '</b>' +
     (M.sh.rdOn ? ' <span class="hit">f(u) 已测</span>' : '') + '<br>' +
     '<hr>' +
-    '<span class="miss">世界的 9 数（相态 5 + 量 / 粒 / 纯 / 时）属于世界，不在墨迹读数里（v1.17）；' +
+    '<span class="miss">墨迹推出相态 5 数（热 / 键 / 晶 / 浆 / 流，v1.18）；' +
+    '量 / 粒 / 纯 / 时（mass / grain / purity / age）仍属世界（v1.17，之后由逻辑语法的法阵模块推出）；' +
     '未测：极向带宽 · 壳厚（裁决过：墨迹只给位置不给粗细，Abel 峰宽读的是 PSF 不是笔宽）· ' +
     '色散强度（三种相态给的，但那个比例是手写的）· 曝光 / 辉光（镜头）· ' +
     '世界层亮度（地面/尘埃的系数是手定的 —— 它不在墨迹里，属于"世界有多亮"）</span>';
@@ -4794,11 +4823,13 @@ function sigilCaps(M, st) {
   };
 }
 
-/* v1.4 / v1.16：从测量读参数 —— 参数不是"数笔画"，是墨迹测出来的读数。
-   墨迹只给 21 维（v1.16 起相态 5 数从墨迹移出，归世界 `plot.base`）：
+/* v1.4 / v1.16 / v1.18：从测量读参数 —— 参数不是"数笔画"，是墨迹测出来的读数。
+   v1.18：墨迹给 26 维 = 拓扑 5 + 形态 16 + 墨迹推出的相态 5 数（热 / 键 / 晶 / 浆 / 流）；
+   量 / 粒 / 纯 / 时（mass / grain / purity / age）仍属世界（`plot.base`；之后由逻辑语法的法阵模块推）。
      拓扑（5，单位 = 法阵 = 1）：rings / flow / depth / fold / seal        → 能力
      几何（6，[0,1]；spin 带符号）：fill / bend / spin / stretch / spread / drift
      谱（9）：cont + h1..h8 = 角向谱 AH[1..8]；seed = 墨迹 hash（噪声相位）
+     相态（5，v1.18）：heat / bond / crystal / plasma / fluid（measureInk 的几何推导）
    全是 M 的纯函数：没有名字、不读光、不读源；同一张法阵永远是同一组数。
    没有 M（只有图式项）时只有拓扑五维 —— 几何与谱必须从墨迹测量来。 */
 function readParams(M) {
@@ -4819,6 +4850,9 @@ function readParams(M) {
     seed: M.seed,
   };
   for (let m = 1; m <= 8; m++) d['h' + m] = M.AH[m];
+  // v1.18：墨迹自己推出的相态 5 数（热 / 键 / 晶 / 浆 / 流）—— 21 → 26 维
+  d.heat = M.heat; d.bond = M.bond;
+  d.crystal = M.phase[0]; d.plasma = M.phase[1]; d.fluid = M.phase[2];
   return d;
 }
 
@@ -5217,10 +5251,13 @@ function sgUnrealizable(t) {
 // 调参：拓扑五维（prof）永远有；带测量 M 时并入 readParams(M) 的形态 16 维（21 维）；
 // 世界 9 数（相态 5 + 量 / 粒 / 纯 / 时）不是墨迹读数 —— 它是法阵所在世界的 9 数（反映，v1.17）→ 30 键。
 function sgDials(prof, M) {
+  /* v1.18（墨迹推出 5 数）：dials = 世界 9 数先并入（量 / 粒 / 纯 / 时 仍属世界），
+     再并入墨迹 26 维（拓扑 5 + 形态 16 + 墨迹推出的相态 5 数：热 / 键 / 晶 / 浆 / 流）——
+     相态 5 键由墨迹覆盖世界（法阵自己推出的数），dials 仍 30 键（26 + 4）。 */
   const d = {};
   for (const k of Object.keys(SG_FULL)) d[k] = prof[SG_DIAL[k]] / SG_FULL[k];
-  if (M) Object.assign(d, readParams(M));
   Object.assign(d, matterOf(world.plot.base));
+  if (M) Object.assign(d, readParams(M));
   return d;
 }
 // 逻辑语句（公式）：图式项本身也是公式（划 ¬ / 交 ∧ / 触 ∨）

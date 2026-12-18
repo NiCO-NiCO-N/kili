@@ -284,11 +284,15 @@ console.log('== C. 运行时世界补 Ward / Temper（v1.10，与 tools/sigil_co
   F.sgRun(F.sgEv(letV('法阵', SP.call('temper', SP.v('v'), SP.lit(0.6)))));
   check('法阵不设相态：temper(盘 / 法阵, 0.6) @ 土 与 temper(焰, 0.6) 逐位相同（法阵只反映世界）',
     F.WORLD_KEYS.every(k => e2[k] === e1[k] && F.world.element[k] === e1[k]));
-  check('法阵的读数 = 世界的 9 数：sgSigil(焰 / 法阵).dials 30 键（21 + 9），世界 9 键都等于 plot.base（含量 / 粒 / 纯 / 时）',
+  check('v1.18 墨迹推出 5 数：sgSigil(焰 / 法阵).dials 30 键（26 墨迹 + 4 世界）；热 / 键 / 晶 / 浆 / 流 = 墨迹推出（焰 热 .897 流 1 / 法阵 热 .166 晶 1），量 / 粒 / 纯 / 时 = plot.base',
     (() => {
       const d1 = F.sgSigil(M['焰']).dials, d2 = F.sgSigil(M['法阵']).dials, b = F.world.plot.base;
       return Object.keys(d1).length === 30 && Object.keys(d2).length === 30 &&
-        F.WORLD_KEYS.every(k => d1[k] === b[k] && d2[k] === b[k]) && Math.abs(d1.heat - 0.25) < 1e-12 &&
+        Math.abs(d1.heat - 0.8970) < 1e-3 && Math.abs(d1.bond - 0.15) < 1e-9 &&
+        Math.abs(d1.fluid - 1.0) < 1e-9 && Math.abs(d1.crystal) < 1e-9 &&
+        Math.abs(d2.heat - 0.1661) < 1e-3 && Math.abs(d2.bond - 0.92) < 1e-9 &&
+        Math.abs(d2.crystal - 1.0) < 1e-9 && Math.abs(d1.heat - b.heat) > 1e-6 &&
+        ['mass', 'grain', 'purity', 'age'].every(k => d1[k] === b[k] && d2[k] === b[k]) &&
         Math.abs(d1.grain - 0.55) < 1e-12 && Math.abs(d1.purity - 0.60) < 1e-12 &&
         Math.abs(d1.mass - 1.0) < 1e-12 && d1.age === 0;
     })());
@@ -348,10 +352,9 @@ console.log('== C. 运行时世界补 Ward / Temper（v1.10，与 tools/sigil_co
   const hE1 = F.sgEv(hotOrMan('焰')), hE2 = F.sgEv(hotOrMan('法阵'));
   reset(); F.setPlotState({ heat: 0.8, bond: 0.2, crystal: 0.05, plasma: 0.6, fluid: 0.35 });
   const hM1 = F.sgEv(hotOrMan('焰')), hM2 = F.sgEv(hotOrMan('法阵'));
-  check('if holds(v, heat ≥ 0.8) then temper else manifest 读的是世界：土（热 .25）→ 焰 / 法阵都走 manifest（场）；世界热 .80 → 都走 Temper',
-    hE1.shape === 'field' && hE2.shape === 'field' &&
-    hM1.shape === 'event' && hM1.ev.kind === 'Temper' &&
-    hM2.shape === 'event' && hM2.ev.kind === 'Temper');
+  check('if holds(v, heat ≥ 0.8) 读墨迹推出的热（v1.18）：焰 .897 → Temper、法阵 .166 → manifest；世界热改 .80 不影响（仍焰 Temper / 法阵 manifest）',
+    hE1.shape === 'event' && hE1.ev.kind === 'Temper' && hE2.shape === 'field' &&
+    hM1.shape === 'event' && hM1.ev.kind === 'Temper' && hM2.shape === 'field');
   const MASSY = SL.atom('mass', '>=', 0.5);
   const massOrMan = k => letV(k, SP.if(SQ.holds('v', MASSY), SP.call('temper', SP.v('v'), SP.lit(0.6)), SP.call('manifest', SP.v('v'))));
   reset();
@@ -491,5 +494,5 @@ if (fails.length) {
   for (const f of fails) console.log('  - ' + f);
   process.exitCode = 1;
 } else {
-  console.log('运行时探针：' + total + ' / ' + total + ' ok（index.html 里的 v1.6 逻辑拓扑 + v1.7 控制流 + v1.10 Ward / Temper + v1.11 命名层 / 库命名空间 + P22 temper 接进 3D + P23 火焰例子 + v1.17 世界 9 数）');
+  console.log('运行时探针：' + total + ' / ' + total + ' ok（index.html 里的 v1.6 逻辑拓扑 + v1.7 控制流 + v1.10 Ward / Temper + v1.11 命名层 / 库命名空间 + P22 temper 接进 3D + P23 火焰例子 + v1.17 世界 9 数 + v1.18 墨迹推出相态 5 数）');
 }
