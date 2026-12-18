@@ -399,17 +399,17 @@
     </div>
   </div>
 
-  <!-- P22 / v10.8：世界 · 调质（temper → world.element）。temper(v, 荷) 把地块的基底相态
-       （土 / 水 / 余烬）按荷拉向法阵的相态；世界存 5 个连续数（heat / bond / 晶·浆·流），
-       没有 kind、没有名字。3D 里那件东西的形状就是这 5 个数（晶=硬面、浆=无面自发光、流=摊开的液滴）。
+  <!-- P22 / v10.8 / v1.17：世界 · 调质（temper → world.element）。世界持有 9 个数（相态 5 + 量 / 粒 / 纯 / 时），
+       法阵的读数 = 这 9 数（反映）；temper(v, 荷) = 世界 9 数 × 荷（荷 = 耦合强度；量 = 荷、时 = 0 新生），
+       没有 kind、没有名字。3D 里那件东西就是这 9 个数（晶=硬面、浆=无面自发光、流=摊开的液滴；量→大小、粒→表面、纯→色饱和、时→生长）。
        ?elem=0 / ?world=0 时整组隐藏（金标逐位回 P21）。 -->
   <div class="pgroup" id="elemGroup">
     <h2>世界 · 调质 <span id="elemState">未点火</span></h2>
     <div class="hintline">
-      <b>v1.16：数值设在世界，法阵反映它</b> —— 世界持有 5 个数（热 / 键 / 晶 / 浆 / 流）；
-      法阵的相态读数 = 它所在世界的 5 数；<b>temper(v, 荷)</b> = 世界 5 数 × 荷（荷 = 耦合强度，荷 1 = 完整反映）。
-      3D 里那件东西就是这 5 个数：晶 = 硬面八面体、浆 = 无面自发光、流 = 摊开的液滴（热 → 向上舔的火舌），按权重连续混合。<br>
-      <b>火焰例子</b>：墨迹点「焰」→ 世界 5 数调成 热 0.86 / 键 0.17 / 晶 0.02 / 浆 0.24 / 流 0.74（或 ?state=0.86,0.17,0.02,0.24,0.74）→ 荷 1 → 以法阵施放 · 调质。
+      <b>v1.17：世界 9 数，法阵反映它</b> —— 世界持有 9 个数：相态 5（热 / 键 / 晶 / 浆 / 流）+ 量 mass + 粒 grain + 纯 purity + 时 age（0 新生 .. 1 成熟）；
+      法阵的读数 = 这 9 数（dials 30 键）；<b>temper(v, 荷)</b> = 世界 9 数 × 荷（荷 = 耦合强度，荷 1 = 完整反映；量 = 荷，时 = 0 新生）。
+      3D 里那件东西就是这 9 个数：晶 = 硬面八面体、浆 = 无面自发光、流 = 摊开的液滴（热 → 向上舔的火舌）；量 → 大小 / 亮度、粒 → 表面颗粒、纯 → 色饱和、时 → 生长包络。<br>
+      <b>火焰例子</b>：墨迹点「焰」→ 世界 9 数调成 热 0.86 / 键 0.17 / 晶 0.02 / 浆 0.24 / 流 0.74 / 量 1.00 / 粒 0.15 / 纯 0.85 / 时 0.00（或 ?state=0.86,0.17,0.02,0.24,0.74,1,0.15,0.85,0）→ 荷 1 → 以法阵施放 · 调质。
     </div>
     <div class="row" style="margin-top:8px">
       <label>地块基底</label>
@@ -419,7 +419,7 @@
         <option value="ember">余烬</option>
       </select>
     </div>
-    <div class="hintline" id="wsHint">世界 5 数（直接设，0..1）：<span id="wsVal"></span></div>
+    <div class="hintline" id="wsHint">世界 9 数（直接设，0..1）：<span id="wsVal"></span></div>
     <div class="row"><label>热</label><span class="val" id="wsHeatVal">0.25</span>
       <input id="wsHeat" type="range" min="0" max="1" step="0.05" value="0.25"></div>
     <div class="row"><label>键</label><span class="val" id="wsBondVal">0.65</span>
@@ -430,6 +430,14 @@
       <input id="wsPlasma" type="range" min="0" max="1" step="0.05" value="0.10"></div>
     <div class="row"><label>流</label><span class="val" id="wsFluidVal">0.20</span>
       <input id="wsFluid" type="range" min="0" max="1" step="0.05" value="0.20"></div>
+    <div class="row"><label>量</label><span class="val" id="wsMassVal">1.00</span>
+      <input id="wsMass" type="range" min="0" max="1" step="0.05" value="1.00"></div>
+    <div class="row"><label>粒</label><span class="val" id="wsGrainVal">0.55</span>
+      <input id="wsGrain" type="range" min="0" max="1" step="0.05" value="0.55"></div>
+    <div class="row"><label>纯</label><span class="val" id="wsPurityVal">0.60</span>
+      <input id="wsPurity" type="range" min="0" max="1" step="0.05" value="0.60"></div>
+    <div class="row"><label>时</label><span class="val" id="wsAgeVal">0.00</span>
+      <input id="wsAge" type="range" min="0" max="1" step="0.05" value="0.00"></div>
     <div class="row">
       <label>荷（耦合强度）</label><span class="val" id="elemPayVal">0.60</span>
       <input id="elemPay" type="range" min="0.1" max="1" step="0.05" value="0.6">
@@ -712,18 +720,21 @@ uniform vec3  uPlantCol;    // 花瓣色相（相态锚，亮度归一）
 uniform float uPlantSeed;   // 这一株的种子（转过角 / 弯的方向；FNV-1a）
 uniform float uPlantLight;  // 场现在照在它身上的光（0 = 源已断）
 
-/* ---- P22：世界里的调质物（temper → world.element）----
+/* ---- P22 / v1.17：世界里的调质物（temper → world.element）----
    和 P21 的植物同一层：世界坐标 SDF，被地面挡、被场挡、吃地面曝光 eG。
    它不是场的一部分（不读 fieldDensity）：源断之后它还在（G1）。
-   形态**只从 5 个相态数来**，没有 kind、没有名字：
+   形态**只从世界 9 数来**（相态 5 + 量 / 粒 / 纯 / 时），没有 kind、没有名字：
      晶 crystal —— 硬、有面：八面体（绕 y 按 seed 转、竖轴略拉长）
      浆 plasma  —— 纯光、没有面：球（略大略上浮；着色里不吃明暗）
      流 fluid   —— 液体：冷 = 摊在土地上的扁椭球（下半被地面切平 → 一滩）；
                    热 = 向上的火舌（热 → 浮力，P23；连续过渡 —— 同一个 heat 的另一个出口）
      三者按权重线性混合（权重和 = 1 ⇒ 连续、没有跳变）；
      键 bond —— 凝聚（低键外扩松、高键收紧）；热 heat —— 色温 / 自发光 + 流相的浮力；
-     荷 fuel —— 大小（JS 侧算成 uElemSize）与亮度；种子 seed —— 朝向 / 扰动相位；
-     年龄 age —— JS 侧的生长包络（写进 uElemSize）。
+     量 mass —— 大小（JS 侧算成 uElemSize）与亮度（v1.17：fuel 并入 mass）；
+     粒 grain —— 表面颗粒（SDF 起伏 × 振幅；0 = 光滑）；
+     纯 purity —— 色饱和度（杂 → 退饱和向灰，纯 → 色相锚）；
+     时 age —— JS 侧的生长包络（写进 uElemSize；0 新生 → 1 成熟）；
+     种子 seed —— 朝向 / 扰动相位。
    uElemW=0 时 shader 里整段不进，逐位回到 P21 的画面（金标）。 */
 uniform float uElemW;       // 0 = 没有调质物（关 / 世界关 / 未调质 / 年龄 0）
 uniform vec3  uElemPos;     // 世界锚点（地块上，地面高度）
@@ -734,7 +745,9 @@ uniform float uElemCry;
 uniform float uElemPla;
 uniform float uElemFlu;
 uniform float uElemSeed;
-uniform float uElemFuel;
+uniform float uElemMass;    // v1.17：量（原 fuel —— 荷 = 量，temper 后 mass = 荷）
+uniform float uElemGrain;   // v1.17：形（颗粒）
+uniform float uElemPurity;  // v1.17：质（纯度）
 uniform float uElemLight;   // 场现在照在它身上的光（同 uPlantLight 的代理）
 /* 时间轴（v8.4/v8.5 的 3D 版）
    uGrow —— 0→1，壳从中心长到满。不是"淡入"：半径真的在走，所以能看见"长出来"。
@@ -1587,6 +1600,11 @@ float elemSDF(vec3 q) {
   float d  = (1.0 - wC - wF) * dPla + wC * dCry + wF * dFlu;
   // 凝聚：低键 → 表面外扩（松），高键 → 收紧
   d -= (1.0 - clamp(uElemBond, 0.0, 1.0)) * R * 0.05;
+  // v1.17 形（颗粒 grain）：表面颗粒 = 静态起伏 × 振幅（grain = 0 → 项 0，光滑）
+  float gr = clamp(uElemGrain, 0.0, 1.0);
+  float gn = sin(q.x * 21.0 / R + sa * 3.0) * sin(q.y * 17.0 / R - uTime * 0.8)
+           + 0.5 * sin(q.z * 19.0 / R - sa * 2.0) * sin(q.y * 23.0 / R + uTime * 0.6);
+  d += R * 0.075 * gr * gn;
   // 线性混合的场不是严格距离场：步长打折（安全）
   return d * 0.72;
 }
@@ -1612,6 +1630,10 @@ vec3 elemShade(vec3 n, vec3 rd, vec3 q) {
   float la = max(dot(an, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
   vec3 tint = an * (0.85 / la);
   tint *= mix(vec3(0.74, 0.84, 1.12), vec3(1.16, 1.00, 0.88), h);
+  // v1.17 质（纯度 purity）：杂 → 退饱和向灰（0.35 + 0.65·purity；purity = 1 逐位不变）
+  float pu = clamp(uElemPurity, 0.0, 1.0);
+  float tl = dot(tint, vec3(0.2126, 0.7152, 0.0722));
+  tint = mix(vec3(tl), tint, 0.35 + 0.65 * pu);
   float lit = uElemLight;
   // 体：受光（底 0.20 与花同一档：源断之后它还在）
   vec3 col = tint * (0.20 + 0.58 * nl + 0.30 * rim
@@ -1643,8 +1665,8 @@ vec3 elemShade(vec3 n, vec3 rd, vec3 q) {
     fire = mix(fire, vec3(1.30, 0.22, 0.03), rim * 0.60);               // 外焰偏红（视角边缘）
     col = mix(col, fire * (1.05 - 0.42 * yN), clamp(fh * 1.30, 0.0, 1.0));
   }
-  // 荷：花掉的荷越多越亮
-  col *= 0.60 + 0.40 * clamp(uElemFuel, 0.0, 1.0);
+  // 量（原荷）：花掉的量越多越亮
+  col *= 0.60 + 0.40 * clamp(uElemMass, 0.0, 1.0);
   return col;
 }
 
@@ -2089,7 +2111,7 @@ const U = locs(progScene, [
   'uPlantW','uPlantPos','uPlantH','uPlantGrow','uPlantPetals','uPlantBloom','uPlantWilt',
   'uPlantCol','uPlantSeed','uPlantLight',
   'uElemW','uElemPos','uElemSize','uElemHeat','uElemBond','uElemCry','uElemPla','uElemFlu',
-  'uElemSeed','uElemFuel','uElemLight',
+  'uElemSeed','uElemMass','uElemGrain','uElemPurity','uElemLight',
   'uTE','uTEW','uTED','uTAge',
   'uFl','uFlS','uFlW',
   'uSp','uSpW',
@@ -2366,7 +2388,9 @@ const P = {
   elemPla: 0.0,
   elemFlu: 0.0,
   elemSeed: 0.0,
-  elemFuel: 0.0,
+  elemMass: 0.0,
+  elemGrain: 0.0,
+  elemPurity: 0.0,
   elemLight: 0.0,
   // P12.1：书写前沿。pen 是笔尖（世界坐标，每帧由弧长插值写入），
   // penOn=0 时 shader 里整段不进 —— 与没有前沿时逐位一致（金标）。
@@ -3790,8 +3814,8 @@ function measureInk(strokes) {
   for (let m = 1; m <= 16; m++) if (SA[m] > peakA) { peakA = SA[m]; peakM = m; }
   const specPeak = peakA / GAIN;         // 回到和 A_m 同量纲
   const hasStruct = specPeak >= 0.18;    // 与原来 hasLobes 同一阈值
-  /* v1.16（逻辑翻正）：相态 5 数（热 / 键 / 晶 / 浆 / 流）不再从墨迹算 ——
-     它们属于世界（`plot.base`：地形给基底，也可直接设）；法阵的相态读数 = 它所在世界的 5 数（反映）。
+  /* v1.16（逻辑翻正）/ v1.17（世界 9 数）：相态 5 数（热 / 键 / 晶 / 浆 / 流）与 量 / 粒 / 纯 / 时 都不从墨迹算 ——
+     它们属于世界（`plot.base`：地形给基底，也可直接设；9 数）；法阵的读数 = 它所在世界的 9 数（反映）。
      墨迹只给拓扑 5（能力）+ 形态 16（场）。原来这里的三组推导整段删除：
        stress/struct/charge/burst/loop/dilute → heat；loopI/cont/fill → phase（晶/浆/流）；
        closed/struct/strokes → bond（时间轴与花谱的键）。旧夹具的相态读数随之删了。 */
@@ -3881,7 +3905,7 @@ function measureInk(strokes) {
     // 瓣被噪声吃掉一半，细节反而更看不见。
     grain:   clamp(0.15 + rStd * 1.70 + 0.55 * cont + 0.30 * detail, 0.15, 0.90),
     core:   closed ? 0.05 : clamp(0.10 + 0.30 * (1 - fillCov), 0, 0.42),
-    // v1.16：热 / 键 / 相态 / σ / 寿命都不再从墨迹来 —— 它们是世界的 5 数（plot.base）的函数，
+    // v1.16 / v1.17：热 / 键 / 相态 / σ / 寿命都不再从墨迹来 —— 它们是世界 9 数里的相态 5 数（plot.base）的函数，
     // 由 applyWorldToField() 写进 P.heat / P.phase / spell.bond / spell.sigma / spell.life。
   };
   /* v1.6：图式项（pretty）—— 与 tools/sigil_parse.js 的 tree 逐字相同（29/29 互逆）：
@@ -3952,7 +3976,7 @@ function renderInkRead(M) {
     '剖面 <b>' + M.sh.samp.map(v => v.toFixed(2)).join('/') + '</b>' +
     (M.sh.rdOn ? ' <span class="hit">f(u) 已测</span>' : '') + '<br>' +
     '<hr>' +
-    '<span class="miss">相态（热 / 键 / 晶 / 浆 / 流）属于世界，不在墨迹读数里（v1.16）；' +
+    '<span class="miss">世界的 9 数（相态 5 + 量 / 粒 / 纯 / 时）属于世界，不在墨迹读数里（v1.17）；' +
     '未测：极向带宽 · 壳厚（裁决过：墨迹只给位置不给粗细，Abel 峰宽读的是 PSF 不是笔宽）· ' +
     '色散强度（三种相态给的，但那个比例是手写的）· 曝光 / 辉光（镜头）· ' +
     '世界层亮度（地面/尘埃的系数是手定的 —— 它不在墨迹里，属于"世界有多亮"）</span>';
@@ -4055,7 +4079,7 @@ function ignite() {
   } else {
     P.c2[0] = 0; P.c2[1] = 0; P.c2[2] = 0; P.s2 = 1.0;
   }
-  // v1.16：热 / 相态 / 键 / σ / 寿命 = 世界的 5 数（plot.base）—— 法阵反映它们，不是墨迹测的
+  // v1.16 / v1.17：热 / 相态 / 键 / σ / 寿命 = 世界 9 数里的相态 5 数（plot.base）—— 法阵反映它们，不是墨迹测的
   applyWorldToField();
   // P20：这一笔的 hash 种子（噪声相位）。?sd= 只给诊断强制一个值。
   P.seed = (seedOverride !== null) ? seedOverride : M.seed;
@@ -4066,7 +4090,7 @@ function ignite() {
      由 castGenerate() 以完整法阵单独请求（WORLD.md §4.3）。所以默认没有任何花：
      花只出现在「完整法阵 + 显式生成请求」之后，且之后由世界的钟自己走。 */
 
-  // 时间轴（Bond / σ / Life / pulseAmp）也读世界的 5 数（applyWorldToField 写）；
+  // 时间轴（Bond / σ / Life / pulseAmp）也读世界的相态 5 数（applyWorldToField 写）；
   // 相位只取手性，不取随机数，保证同一墨迹每次点火逐位一致。
   spell.pulseRate = 0.55 + 0.55 * M.cont + 0.18 * clamp(M.curv, 0, 3);
   spell.pulsePhase = 0.7 * M.chir;
@@ -4181,8 +4205,8 @@ function castSeal(kind, opts) {
   return ok;
 }
 
-/* P22 / v1.16：世界的 5 数（plot.base）—— 地形给基底（土 / 水 / 余烬），也可直接设（setPlotState）。
-   法阵的相态读数 = 这 5 个数（反映）；场的热 / 相态 / 键与调质物都从它来（荷 = 耦合强度）。 */
+/* P22 / v1.17：世界的 9 数（plot.base）—— 地形给基底（土 / 水 / 余烬），也可直接设（setPlotState）。
+   法阵的读数 = 这 9 个数（反映）；场的热 / 相态 / 键读其中相态 5 数，调质物读全部 9 数（荷 = 耦合强度）。 */
 function setPlotTerrain(t) {
   if (!TERRAINS[t]) return false;
   world.plot.terrain = t;
@@ -4192,17 +4216,22 @@ function setPlotTerrain(t) {
 }
 function setPlotState(st) {
   if (!st) return false;
-  const b = {};
-  for (const k of PHASE_KEYS) {
+  const b = Object.assign({}, world.plot.base);
+  let n = 0;
+  for (const k of WORLD_KEYS) {
+    if (st[k] === undefined) continue;
     const v = Number(st[k]);
     if (!isFinite(v)) return false;
     b[k] = clamp(v, 0, 1);
+    n++;
   }
+  if (n === 0) return false;
   world.plot.base = b;
   applyWorldToField();
   return true;
 }
-/* 世界的 5 数 → 场（法阵反映世界）：uHeat = 世界 heat、uPhase = 世界（晶/浆/流）、时间轴 = 世界 bond。 */
+/* 世界的 9 数 → 场（法阵反映世界）：uHeat = 世界 heat、uPhase = 世界（晶/浆/流）、时间轴 = 世界 bond。
+   v1.17：量 / 粒 / 纯 / 时不进场（场读相态 5）；它们进 dials（读数 30 键）、调质物与花谱。 */
 function applyWorldToField() {
   const wb = world.plot.base;
   P.heat = wb.heat;
@@ -4214,9 +4243,9 @@ function applyWorldToField() {
   if (M) spell.pulseAmp = 0.025 + 0.085 * (1 - wb.bond) * (0.35 + 0.65 * M.cont);
 }
 
-/* P22：调质（temper）—— 无协议（相态即类型），要墨迹测量；荷默认 0.6（UI 滑杆同默认）。
-   世界接收后写 world.element（5 个相态数 + fuel / age / seed）；3D 里 writeElementUniforms
-   每帧把它写进 shader（晶 / 浆 / 流三副形状按权重连续混合）。 */
+/* P22 / v1.17：调质（temper）—— 无协议（相态即类型），要墨迹测量；荷默认 0.6（UI 滑杆同默认）。
+   世界接收后写 world.element（世界 9 数 × 荷 + seed；量 = 荷、时 = 0 新生）；3D 里 writeElementUniforms
+   每帧把它写进 shader（晶 / 浆 / 流三副形状按权重连续混合；量 → 大小、粒 → 表面、纯 → 色饱和、时 → 生长）。 */
 let elemLast = null;
 function castTemper(pay) {
   if (!(P.elemOn > 0.5 && P.world > 0.5)) return false;
@@ -4232,7 +4261,8 @@ function castTemper(pay) {
 
 function syncWorldUI() {
   const b = world.plot.base;
-  const map = { wsHeat: 'heat', wsBond: 'bond', wsCrystal: 'crystal', wsPlasma: 'plasma', wsFluid: 'fluid' };
+  const map = { wsHeat: 'heat', wsBond: 'bond', wsCrystal: 'crystal', wsPlasma: 'plasma', wsFluid: 'fluid',
+                wsMass: 'mass', wsGrain: 'grain', wsPurity: 'purity', wsAge: 'age' };
   for (const id of Object.keys(map)) {
     const el = document.getElementById(id);
     const lab = document.getElementById(id + 'Val');
@@ -4241,11 +4271,13 @@ function syncWorldUI() {
   }
   const wv = document.getElementById('wsVal');
   if (wv) wv.textContent = '热 ' + b.heat.toFixed(2) + ' · 键 ' + b.bond.toFixed(2) + ' · 晶 ' + b.crystal.toFixed(2) +
-    ' · 浆 ' + b.plasma.toFixed(2) + ' · 流 ' + b.fluid.toFixed(2);
+    ' · 浆 ' + b.plasma.toFixed(2) + ' · 流 ' + b.fluid.toFixed(2) +
+    ' · 量 ' + b.mass.toFixed(2) + ' · 粒 ' + b.grain.toFixed(2) + ' · 纯 ' + b.purity.toFixed(2) + ' · 时 ' + b.age.toFixed(2);
 }
 function worldSlidersState() {
   const g = id => { const el = document.getElementById(id); const v = el ? parseFloat(el.value) : 0; return isNaN(v) ? 0 : v; };
-  return { heat: g('wsHeat'), bond: g('wsBond'), crystal: g('wsCrystal'), plasma: g('wsPlasma'), fluid: g('wsFluid') };
+  return { heat: g('wsHeat'), bond: g('wsBond'), crystal: g('wsCrystal'), plasma: g('wsPlasma'), fluid: g('wsFluid'),
+           mass: g('wsMass'), grain: g('wsGrain'), purity: g('wsPurity'), age: g('wsAge') };
 }
 
 function elemPay() {
@@ -4542,7 +4574,7 @@ document.getElementById('elemTerrain').addEventListener('change', e => {
   syncWorldUI();
   updateElemUI();
 });
-for (const id of ['wsHeat', 'wsBond', 'wsCrystal', 'wsPlasma', 'wsFluid']) {
+for (const id of ['wsHeat', 'wsBond', 'wsCrystal', 'wsPlasma', 'wsFluid', 'wsMass', 'wsGrain', 'wsPurity', 'wsAge']) {
   const el = document.getElementById(id);
   if (el) el.addEventListener('input', () => { setPlotState(worldSlidersState()); syncWorldUI(); updateElemUI(); });
 }
@@ -4662,9 +4694,10 @@ const WRULES = {
   AlterSecondsPerPayload: 8.0,   // WORLD: 催生（Alter）每 1 单位荷把植株沿自己的生长钟向前推几秒（P4）
   PlotRadius: 0.90,              // WORLD: 地块半径（单地块 v0；Move 的目的地必须落在地块内）
   PlotThreshold: 0.30,           // WORLD: 地块材料的阈值（干草 0.30；Destroy 的荷要 ≥ 它，R6）
-  // P22：调质物（temper → world.element）的世界常量 —— 与花同一层（世界坐标 SDF）
-  ElemSizeMin: 0.16, ElemSizeMax: 0.30,  // WORLD: 调质物尺度（荷 0..1 线性）
-  ElemGrowRate: 3.0,             // WORLD: 显形速率（1/s）：g = 1 − e^(−age·rate)
+  // P22 / v1.17：调质物（temper → world.element）的世界常量 —— 与花同一层（世界坐标 SDF）
+  ElemSizeMin: 0.16, ElemSizeMax: 0.30,  // WORLD: 调质物尺度（量 mass 0..1 线性）
+  ElemGrowRate: 3.0,             // WORLD: 显形速率（1/s）：g = 1 − e^(−age·rate)（age 0..1）
+  ElemAgeRate: 1.0,              // WORLD: 时（age）每秒走多少：0 新生 → 1 成熟（1 s）
   ElemOffset: 0.42               // WORLD: 落点 = 地块锚点 + (offset, 0, 0)（与花同在地块上、不重叠）
 };
 
@@ -4696,10 +4729,12 @@ function flowerTraits(M, st) {
     const a = Math.max(0, AH[m] - floor);
     if (a > bestA) { bestA = a; bestM = m; }
   }
-  /* v1.16：花谱的材质（键 / 热 / 色系 / σ）读世界的 5 数（`plot.base`；缺省 = 默认世界土）；
+  /* v1.16 / v1.17：花谱的材质（键 / 热 / 色系 / 纯度 / 量）读世界的 9 数（`plot.base`；缺省 = 默认世界土）；
      形态（瓣数 / seed）仍从墨迹来。 */
   const s = st || TERRAINS.earth;
   const bond = clamp(s.bond, 0, 1);
+  const mass = clamp(s.mass === undefined ? 1 : s.mass, 0, 1);
+  const purity = clamp(s.purity === undefined ? 1 : s.purity, 0, 1);
   const petals = bestA >= WRULES.PetalFloor ? bestM : 0;
   const aC = [0.42, 0.86, 1.30], aP = [1.10, 0.36, 1.25], aF = [1.30, 0.74, 0.36];
   const col = [0, 0, 0];
@@ -4713,9 +4748,12 @@ function flowerTraits(M, st) {
   const lum = 0.2126 * col[0] + 0.7152 * col[1] + 0.0722 * col[2];
   const k = lum > 1e-3 ? 0.85 / lum : 1.0;    // 亮度归一到 0.85：色相锚比亮度
   for (let i = 0; i < 3; i++) col[i] *= k;
+  /* v1.17：质（纯度）→ 色饱和度：杂 → 向灰退（0.35 + 0.65·purity；纯度 1 逐位不变）；量 → 成体高 × (0.6 + 0.4·mass) */
+  const sat = 0.35 + 0.65 * purity;
+  for (let i = 0; i < 3; i++) col[i] = 0.85 + (col[i] - 0.85) * sat;
   return {
     petals, bestA, cap: 1.0 + 3.0 * bond, sigma: 1.2 + 4.0 * (1 - bond), bond,
-    size: WRULES.SizeMin + (WRULES.SizeMax - WRULES.SizeMin) * bond,
+    size: (WRULES.SizeMin + (WRULES.SizeMax - WRULES.SizeMin) * bond) * (0.6 + 0.4 * mass),
     heat: clamp(s.heat, 0, 1), seed: M.seed, col
   };
 }
@@ -4800,25 +4838,36 @@ function generateCharter(M, st) {
   return { ok: missing.length === 0, missing, traits: caps.traits, caps };
 }
 
-/* v1.10 / v1.16 相态与调质（与 tools/sigil_core.js 同一套数据 / 公式）：
-   世界持有 5 个数（`plot.base`：地形给基底，也可直接设）；法阵的相态读数 = 它所在世界的 5 数（反映）。
-   元素 = 5 个连续数（heat / bond / crystal / plasma / fluid），没有 kind；名字属命名层（§14），核心不产名字。
-   temper(v, pay)：state = 世界 5 数 × clamp(pay) —— 荷 = 耦合强度（荷 1 = 完整反映，荷 0 = 无）。 */
+/* v1.10 / v1.16 / v1.17 世界 9 数与调质（与 tools/sigil_core.js 同一套数据 / 公式）：
+   世界持有 9 个数（`plot.base`：地形给基底，也可直接设；法阵的读数 = 这 9 数，反映）：
+     相态 5：heat / bond / crystal / plasma / fluid（物质 × 相，v1.16 语义不变）
+     量 1：mass（有多少；0 没有 .. 1 满；temper 后 mass = 荷 —— 原 fuel 并入）
+     形 1：grain（颗粒；0 光滑 .. 1 颗粒）
+     质 1：purity（纯度；0 杂 .. 1 纯）
+     时 1：age（存在多久；0 新生 .. 1 成熟，世界钟推进）
+   没有 kind；名字属命名层（§14），核心不产名字。
+   temper(v, pay)：state = 世界 9 数 × clamp(pay) —— 荷 = 耦合强度（荷 1 = 完整反映，荷 0 = 无；地形 age = 0 ⇒ 新生物 age = 0）。 */
 const PHASE_KEYS = ['heat', 'bond', 'crystal', 'plasma', 'fluid'];
+const WORLD_KEYS = ['heat', 'bond', 'crystal', 'plasma', 'fluid', 'mass', 'grain', 'purity', 'age'];
 const TERRAINS = {
-  earth: { heat: 0.25, bond: 0.65, crystal: 0.70, plasma: 0.10, fluid: 0.20 },
-  water: { heat: 0.35, bond: 0.25, crystal: 0.10, plasma: 0.05, fluid: 0.85 },
-  ember: { heat: 0.80, bond: 0.20, crystal: 0.05, plasma: 0.60, fluid: 0.35 },
+  earth: { heat: 0.25, bond: 0.65, crystal: 0.70, plasma: 0.10, fluid: 0.20, mass: 1.00, grain: 0.55, purity: 0.60, age: 0.00 },
+  water: { heat: 0.35, bond: 0.25, crystal: 0.10, plasma: 0.05, fluid: 0.85, mass: 1.00, grain: 0.08, purity: 0.85, age: 0.00 },
+  ember: { heat: 0.80, bond: 0.20, crystal: 0.05, plasma: 0.60, fluid: 0.35, mass: 1.00, grain: 0.70, purity: 0.40, age: 0.00 },
 };
 function phaseOf(st) {
   const o = {};
   for (const k of PHASE_KEYS) o[k] = st[k];
   return o;
 }
+function matterOf(st) {
+  const o = {};
+  for (const k of WORLD_KEYS) o[k] = st[k];
+  return o;
+}
 function temperState(base, pay) {
   const k = Math.max(0, Math.min(1, Number(pay) || 0));
   const o = {};
-  for (const q of PHASE_KEYS) o[q] = base[q] * k;
+  for (const q of WORLD_KEYS) o[q] = base[q] * k;
   return o;
 }
 
@@ -4865,7 +4914,7 @@ const world = {
   clock: 0,
   /* 地块（v0 一块地）：x/z 是世界锚点（原点 = 法术的锚点）；湿度与光走 WORLD。
      r / threshold / burned 是 P4（Seal → Alter / Move / Destroy）用的地块属性（WORLD:）。
-     v1.10：warded（Ward 位）、terrain / base（调质的基底相态：TERRAINS 一行，世界数据）。 */
+     v1.10：warded（Ward 位）、terrain / base（世界 9 数：TERRAINS 一行，世界数据；v1.17 起 5 → 9 数）。 */
   plot: { x: 0, z: 0, r: WRULES.PlotRadius, threshold: WRULES.PlotThreshold, burned: false, warded: false,
           terrain: 'earth', base: Object.assign({}, TERRAINS.earth),
           moisture: 0.60, light: 0.60, fertility: 1.0 },
@@ -4907,7 +4956,7 @@ function lowerSigil(M, kind, opts) {
     };
   }
   if (kind === 'Temper') {
-    // 协议 = 无（相态即类型）；相态 = 世界的 5 数（法阵反映它，不再从墨迹测）—— 荷原样带出（省略 → 接收方 no payload）
+    // 协议 = 无（相态即类型）；相态 = 世界的 9 数（法阵反映它，不再从墨迹测）—— 荷原样带出（省略 → 接收方 no payload）
     return {
       ok: true,
       ev: { kind: 'Temper', spectrum: M, params: readParams(M), seed: M.seed, payload: opts.payload, x, z,
@@ -4978,10 +5027,10 @@ function worldReceiveEvent(ev) {
     if (!M) { world.last = { ok: false, why: 'no measure' }; return false; }
     if (!(ev.payload > 0)) { world.last = { ok: false, why: 'no payload' }; return false; }
     if (world.element) { world.last = { ok: false, why: 'occupied' }; return false; }
-    // v1.16：元素 5 数 = 世界 5 数 × 荷（荷 = 耦合强度；不再把基底拉向法阵的相态）
+    // v1.17：元素 9 数 = 世界 9 数 × 荷（荷 = 耦合强度；量 mass = 荷、时 age = 0 新生；不再有 fuel 字段）
     const st = temperState(pl.base, ev.payload);
     world.element = { heat: st.heat, bond: st.bond, crystal: st.crystal, plasma: st.plasma, fluid: st.fluid,
-                      fuel: ev.payload, age: 0, seed: M.seed };
+                      mass: st.mass, grain: st.grain, purity: st.purity, age: st.age, seed: M.seed };
     world.last = { ok: true, why: '', result: st };
     /* 单帧模式：世界的钟直接拨到 ?wage=（默认 6.0 s）—— 与 Generate 同一条规矩（P22） */
     if (STILL) {
@@ -5042,7 +5091,7 @@ function worldReceive(M) {
        batch（事件批，按序交世界）| closure | 数。
      · call 接运行时已有的动词：manifest / generate / alter / move / destroy / ward / temper
        （→ lowerManifest / lowerSigil；v1.10 补齐 Ward / Temper，与参考核心同语义：Ward = Sealable → plot.warded；
-        Temper = 无协议、要墨迹测量 → temperState(plot.base, pay) = 世界 5 数 × 荷 → world.element 5 个相态数）。
+        Temper = 无协议、要墨迹测量 → temperState(plot.base, pay) = 世界 9 数 × 荷 → world.element 9 数 + seed）。
      诚实边界：运行时世界（WORLD.md v0：一块地一株花）没有多地块 / 材料阈值；所有事件（含 ward）都要墨迹测量
        （`ward(项)` → no measure；核心的 ward 不读相态，所以核心允许无 M —— 运行时更严）；
        递归 / while / pair 仍不做（总函数；for 有界 64 步）。
@@ -5166,12 +5215,12 @@ function sgUnrealizable(t) {
   }
 }
 // 调参：拓扑五维（prof）永远有；带测量 M 时并入 readParams(M) 的形态 16 维（21 维）；
-// 相态 5 数（heat / bond / crystal / plasma / fluid）不是墨迹读数 —— 它是法阵所在世界的 5 数（反映，v1.16）。
+// 世界 9 数（相态 5 + 量 / 粒 / 纯 / 时）不是墨迹读数 —— 它是法阵所在世界的 9 数（反映，v1.17）→ 30 键。
 function sgDials(prof, M) {
   const d = {};
   for (const k of Object.keys(SG_FULL)) d[k] = prof[SG_DIAL[k]] / SG_FULL[k];
   if (M) Object.assign(d, readParams(M));
-  Object.assign(d, phaseOf(world.plot.base));
+  Object.assign(d, matterOf(world.plot.base));
   return d;
 }
 // 逻辑语句（公式）：图式项本身也是公式（划 ¬ / 交 ∧ / 触 ∨）
@@ -5252,7 +5301,7 @@ function sgEvalTerm(t) {
   const p = sgProf(t);
   return { shape: 'sigil', M: null, prof: p, dials: sgDials(p, null), term: t };
 }
-// 带墨迹测量的图式值：prof = 能力计数（C/P/N/A/S），dials = 拓扑 5 + 形态 16（readParams）+ 世界相态 5（反映）
+// 带墨迹测量的图式值：prof = 能力计数（C/P/N/A/S），dials = 拓扑 5 + 形态 16（readParams）+ 世界 9 数（反映）→ 30 键
 function sgSigil(M) {
   const c = sigilCaps(M, world.plot.base);
   const prof = { C: c.C, P: c.P, N: c.N, A: c.A, S: c.S };
@@ -5415,13 +5464,13 @@ function wiltPlant(reason) {
   p.stage = 3; p.health = 0.0; p.wiltReason = reason;
 }
 
-/* P22：调质物的钟 —— 与 stepPlant 同一条：只有 dt，不读墨迹、不读场（G9）。
-   v0 只有 age 在走：WORLD.md 没写调质物怎么退场，就不编一条衰变；
-   显形包络在渲染侧由 age 给（g = 1 − e^(−age·ElemGrowRate)）。 */
+/* P22 / v1.17：调质物的钟 —— 与 stepPlant 同一条：只有 dt，不读墨迹、不读场（G9）。
+   v0 只有时（age）在走：0 新生 → 1 成熟（每秒 +ElemAgeRate，到 1 停）；WORLD.md 没写
+   调质物怎么退场，就不编一条衰变；显形包络在渲染侧由 age 给（g = 1 − e^(−age·ElemGrowRate)）。 */
 function stepElement(dt) {
   const e = world.element;
   if (!e) return;
-  e.age += dt;
+  e.age = Math.min(1.0, e.age + dt * WRULES.ElemAgeRate);
 }
 
 /* 世界自己的钟：只有一个 dt 参数，不读 spell、不读墨迹（G9）。 */
@@ -5438,7 +5487,8 @@ function worldAdvanceTo(age) {
   const p = world.plant, e = world.element;
   if (!p && !e) return;
   let n = 0;
-  while (((p && p.age < age) || (e && e.age < age)) && n < 6000) { tickWorld(1 / 30); n++; }
+  // v1.17：调质物的 age 是 0..1 的成熟度（到 1 停）—— 花按秒走到 age，调质物只走到成熟
+  while (((p && p.age < age) || (e && e.age < Math.min(age, 1.0))) && n < 6000) { tickWorld(1 / 30); n++; }
 }
 
 /* 每帧把世界状态写成 shader 的生效值（frame() 里调）。 */
@@ -5463,16 +5513,16 @@ function writePlantUniforms() {
   }
 }
 
-/* P22：把 world.element 写成 shader 的生效值（每帧）。没有元素 / 开关关 → uElemW=0，
+/* P22 / v1.17：把 world.element（世界 9 数 + seed）写成 shader 的生效值（每帧）。没有元素 / 开关关 → uElemW=0，
    shader 整段不进（金标逐位回 P21）。
-   大小 = 荷（0..1）→ ElemSizeMin..Max，再乘生长包络 1−e^(−age·rate)；
-   落点 = 地块锚点 + (ElemOffset, 0, 0)；光 = 与花同一个场光代理（uPlantLight）。 */
+   大小 = 量 mass（0..1）→ ElemSizeMin..Max，再乘生长包络 1−e^(−age·rate)；
+   颗粒 grain / 纯度 purity 进材质；落点 = 地块锚点 + (ElemOffset, 0, 0)；光 = 与花同一个场光代理（uPlantLight）。 */
 function writeElementUniforms() {
   const e = world.element;
   const on = P.elemOn > 0.5 && P.world > 0.5;
   if (e && on) {
-    const fuel = clamp(Number(e.fuel) || 0, 0, 1);
-    const size = WRULES.ElemSizeMin + (WRULES.ElemSizeMax - WRULES.ElemSizeMin) * fuel;
+    const mass = clamp(Number(e.mass) || 0, 0, 1);
+    const size = WRULES.ElemSizeMin + (WRULES.ElemSizeMax - WRULES.ElemSizeMin) * mass;
     const grow = 1 - Math.exp(-Math.max(0, e.age) * WRULES.ElemGrowRate);
     P.elem = 1.0;
     P.elemSize = size * grow;
@@ -5481,7 +5531,9 @@ function writeElementUniforms() {
     P.elemPos[2] = world.plot.z;
     P.elemHeat = e.heat; P.elemBond = e.bond;
     P.elemCry = e.crystal; P.elemPla = e.plasma; P.elemFlu = e.fluid;
-    P.elemSeed = e.seed; P.elemFuel = fuel;
+    P.elemMass = mass; P.elemGrain = clamp(Number(e.grain) || 0, 0, 1);
+    P.elemPurity = clamp(Number(e.purity) || 0, 0, 1);
+    P.elemSeed = e.seed;
     P.elemLight = clamp(spellFade * 0.85 + spellEmber * 0.70, 0.0, 1.4);
   } else {
     P.elem = 0.0;
@@ -5790,7 +5842,9 @@ function frame(now) {
   gl.uniform1f(U.uElemPla, P.elemPla);
   gl.uniform1f(U.uElemFlu, P.elemFlu);
   gl.uniform1f(U.uElemSeed, P.elemSeed);
-  gl.uniform1f(U.uElemFuel, P.elemFuel);
+  gl.uniform1f(U.uElemMass, P.elemMass);
+  gl.uniform1f(U.uElemGrain, P.elemGrain);
+  gl.uniform1f(U.uElemPurity, P.elemPurity);
   gl.uniform1f(U.uElemLight, P.elemLight);
   gl.uniform1fv(U.uTE, P.te);
   gl.uniform1f(U.uTEW, P.teW);
@@ -5895,7 +5949,8 @@ function frame(now) {
       if (world.element && P.elemOn > 0.5 && P.world > 0.5) {
         hud.innerHTML += '<br>调质 <b>' + nameOf(world.element, terrainEps(world.plot.base)) + '</b>' +
           ' · 晶 ' + world.element.crystal.toFixed(2) + ' 浆 ' + world.element.plasma.toFixed(2) +
-          ' 流 ' + world.element.fluid.toFixed(2) + ' · 年龄 ' + world.element.age.toFixed(1) + 's';
+          ' 流 ' + world.element.fluid.toFixed(2) + ' · 量 ' + world.element.mass.toFixed(2) +
+          ' · 时 ' + world.element.age.toFixed(2);
       }
       if (DBG) {
         hud.innerHTML += '<br><span style="opacity:.55">vp ' + window.innerWidth + '×' + window.innerHeight +
@@ -5934,7 +5989,7 @@ function frame(now) {
             ' &nbsp; C=' + world.plant.traits.cap.toFixed(2) +
             ' &nbsp; 湿=' + world.plot.moisture.toFixed(2) + '<br>'
           : '') +
-        /* P22：调质物那一行 —— 5 个相态数 + 展示名（命名层只展示，§14）。
+        /* P22 / v1.17：调质物那一行 —— 世界 9 数 + 展示名（命名层只展示，§14）。
            ?elem=0 / ?world=0 时整行不输出 ⇒ HUD 与 P21 逐字同（金标连文字一起比）。 */
         (world.element && P.elemOn > 0.5 && P.world > 0.5
           ? '调质 <b>' + nameOf(world.element, terrainEps(world.plot.base)) + '</b>' +
@@ -5943,8 +5998,10 @@ function frame(now) {
             ' 流 <b>' + world.element.fluid.toFixed(2) + '</b>' +
             ' · 热 ' + world.element.heat.toFixed(2) +
             ' 键 ' + world.element.bond.toFixed(2) +
-            ' · 荷 ' + world.element.fuel.toFixed(2) +
-            ' · 年龄 <b>' + world.element.age.toFixed(1) + '</b>s<br>'
+            ' · 量 ' + world.element.mass.toFixed(2) +
+            ' 粒 ' + world.element.grain.toFixed(2) +
+            ' 纯 ' + world.element.purity.toFixed(2) +
+            ' · 时 <b>' + world.element.age.toFixed(2) + '</b><br>'
           : '') +
         (ink.lastMeasure && ink.fired
           ? '<span class="warm">墨迹驱动</span> · ' + ink.lastMeasure.strokeCount + ' 笔' +
@@ -6163,11 +6220,13 @@ if (QS.get('terrain') !== null && setPlotTerrain(QS.get('terrain'))) {
   const selT = document.getElementById('elemTerrain');
   if (selT) selT.value = QS.get('terrain');
 }
-// ?state=热,键,晶,浆,流 —— v1.16：直接设世界的 5 个数（0..1；覆盖地形基底）。
+// ?state=热,键,晶,浆,流[,量,粒,纯,时] —— v1.17：直接设世界的 9 个数（0..1；覆盖地形基底；5..9 个数，缺的保持当前基底）。
 if (QS.get('state') !== null) {
   const vs = QS.get('state').split(',').map(parseFloat);
-  if (vs.length === 5 && vs.every(v => !isNaN(v))) {
-    setPlotState({ heat: vs[0], bond: vs[1], crystal: vs[2], plasma: vs[3], fluid: vs[4] });
+  if (vs.length >= 5 && vs.length <= WORLD_KEYS.length && vs.every(v => !isNaN(v))) {
+    const st = {};
+    WORLD_KEYS.forEach((k, i) => { if (i < vs.length) st[k] = vs[i]; });
+    setPlotState(st);
   }
 }
 // ?pay= —— 荷（调质 / 封共用）：同步到面板滑杆的显示（UI 默认 0.6）。

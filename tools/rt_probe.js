@@ -2,12 +2,13 @@
 // + P22 temper 接进 3D（world.element → writeElementUniforms / 生长包络 / 世界钟）
 // + P23 火焰例子（焰 + 余烬 + temper 0.6 → 热 0.858 / 流 0.74；?ink=flame 与夹具同一张墨迹）
 // + v1.16 逻辑翻正：世界持有相态 5 数（plot.base）、法阵反映它；墨迹读数 26 → 21；temperState = 世界 × 荷
+// + v1.17 世界 9 数：相态 5 + 量 mass + 形 grain + 质 purity + 时 age；法阵读数 = 9 数（dials 30 键）；temper = 9 数 × 荷
 //
 // 从 index.html 抠出运行时函数（grab / NAMES），在 Node 里跑：
 //   A. 逻辑拓扑进运行时：measureInk → M.logic / M.term；sigilCaps 带出；lowerManifest / lowerSigil 事件带 logic / term
 //   B. 控制流进运行时：sgEv / sgRun（for / seq / 算术 / count / if holds；图式项当公式 sgSatTerm）
-//   C. 世界补 Ward / Temper：plot.warded / world.element（5 个相态数，无 kind）/ phaseOf / temperState / TERRAINS
-//      v1.16：世界设 5 数（setPlotState / TERRAINS）→ 法阵反映（sgDials 的相态 5 键）→ temperState = 世界 × 荷
+//   C. 世界补 Ward / Temper：plot.warded / world.element（世界 9 数，无 kind）/ matterOf / temperState / TERRAINS
+//      v1.17：世界设 9 数（setPlotState / TERRAINS）→ 法阵反映（sgDials 的 9 键）→ temperState = 世界 × 荷
 //   D. 命名层（B⁵ 软权重，仅展示）+ 库命名空间（lib.field / lib.plant / lib.ward / lib.element；点号名解析）
 //   E. P22 temper 接进 3D：writeElementUniforms（5 数 + 落点 + 大小/包络/光）、worldAdvanceTo 同一个钟、开关 → 0
 //      火焰例子：世界 5 数设成 热 .86 / 键 .17 / 晶 .02 / 浆 .24 / 流 .74（?state=）+ temper(焰, 1)
@@ -53,21 +54,21 @@ function grabConst(name) {
 
 const NAMES = ['clamp', 'sm01', 'topSpec', 'cholSolve', 'resampleStroke', 'inkLogic', 'inkTerm', 'sigPretty',
   'measureInk', 'twinPts', 'ringPts', 'starPts', 'spiralPts', 'ellPts', 'discPts', 'plumePts', 'sigilPts', 'emberPts',
-  'wGrowth', 'flowerTraits', 'sigilCaps', 'readParams', 'phaseOf', 'temperState', 'generateCharter',
+  'wGrowth', 'flowerTraits', 'sigilCaps', 'readParams', 'phaseOf', 'matterOf', 'temperState', 'generateCharter',
   'toB5', 'nameWeights', 'nameOf', 'terrainEps',
   'lowerManifest', 'lowerSigil',
   'worldReceiveEvent', 'worldReceive', 'stepPlant', 'wiltPlant', 'stepElement', 'tickWorld', 'worldAdvanceTo', 'castSeal',
   'setPlotTerrain', 'setPlotState', 'applyWorldToField', 'syncWorldUI', 'worldSlidersState', 'writeElementUniforms',
   'sgRefuse', 'sgIsSigil', 'sgOuter', 'sgProf', 'sgUnrealizable', 'sgDials', 'sgSat', 'sgSatTerm', 'sgGuard',
   'sgGuardTerm', 'sgHolds', 'sgEvalTerm', 'sgSigil', 'sgCall', 'sgNum', 'sgCollect', 'sgEv', 'sgRun'];
-const CONSTS = ['WRULES', 'GENERATE_MIN', 'PHASE_KEYS', 'TERRAINS', 'B5_CHANNELS', 'B5_SIGMA', 'world', 'SG',
+const CONSTS = ['WRULES', 'GENERATE_MIN', 'PHASE_KEYS', 'WORLD_KEYS', 'TERRAINS', 'B5_CHANNELS', 'B5_SIGMA', 'world', 'SG',
   'SG_FULL', 'SG_DIAL', 'SG_EPS', 'SG_CMP', 'SG_MAX', 'SG_LIB', 'SL', 'SQ', 'SP', 'INK_DEMOS'];
 const block = NAMES.map(grab).join('\n\n') + '\n\n' + CONSTS.map(grabConst).join('\n');
 const QS = { get: k => (k === 'nl' ? '5' : k === 'jit' ? '0' : null) };
 const P = {
   texW: 1.0, elemOn: 1.0, elem: 0.0, elemPos: new Float32Array(3), groundY: -1.06, world: 1.0,
   elemSize: 0.0, elemHeat: 0.0, elemBond: 0.0, elemCry: 0.0, elemPla: 0.0, elemFlu: 0.0,
-  elemSeed: 0.0, elemFuel: 0.0, elemLight: 0.0,
+  elemSeed: 0.0, elemMass: 0.0, elemGrain: 0.0, elemPurity: 0.0, elemLight: 0.0,
   phase: new Float32Array(3), heat: 0.3
 };
 const F = new Function('QS', 'P', 'STILL',
@@ -270,21 +271,26 @@ console.log('== C. 运行时世界补 Ward / Temper（v1.10，与 tools/sigil_co
   reset();
   const r1 = F.sgRun(F.sgEv(letV('焰', SP.call('temper', SP.v('v'), SP.lit(0.6)))));
   const e1 = F.world.element;
-  check('temper(焰, 0.6) @ 土 → element = 世界 5 数 × 0.6（热 0.15 / 键 0.39 / 晶 0.42 / 浆 0.06 / 流 0.12）、无 kind、fuel 0.6',
-    r1[0] === true && !!e1 && !('kind' in e1) && Math.abs(e1.heat - 0.15) < 1e-9 &&
+  check('temper(焰, 0.6) @ 土 → element = 世界 9 数 × 0.6（热 0.15 / 键 0.39 / 晶 0.42 / 浆 0.06 / 流 0.12 / 量 0.60 / 粒 0.33 / 纯 0.36 / 时 0）、无 kind、无 fuel 字段',
+    r1[0] === true && !!e1 && !('kind' in e1) && !('fuel' in e1) && Math.abs(e1.heat - 0.15) < 1e-9 &&
     Math.abs(e1.bond - 0.39) < 1e-9 && Math.abs(e1.crystal - 0.42) < 1e-9 &&
-    Math.abs(e1.plasma - 0.06) < 1e-9 && Math.abs(e1.fluid - 0.12) < 1e-9 && e1.fuel === 0.6);
+    Math.abs(e1.plasma - 0.06) < 1e-9 && Math.abs(e1.fluid - 0.12) < 1e-9 &&
+    Math.abs(e1.mass - 0.60) < 1e-9 && Math.abs(e1.grain - 0.33) < 1e-9 &&
+    Math.abs(e1.purity - 0.36) < 1e-9 && e1.age === 0);
   reset();
   F.sgRun(F.sgEv(letV('盘', SP.call('temper', SP.v('v'), SP.lit(0.6)))));
   const e2 = F.world.element;
   reset();
   F.sgRun(F.sgEv(letV('法阵', SP.call('temper', SP.v('v'), SP.lit(0.6)))));
   check('法阵不设相态：temper(盘 / 法阵, 0.6) @ 土 与 temper(焰, 0.6) 逐位相同（法阵只反映世界）',
-    F.PHASE_KEYS.every(k => e2[k] === e1[k] && F.world.element[k] === e1[k]));
-  check('法阵的相态读数 = 世界的 5 数：sgSigil(焰).dials / sgSigil(法阵).dials 的相态 5 键都等于 plot.base（且 ≠ 焰的旧读数）',
+    F.WORLD_KEYS.every(k => e2[k] === e1[k] && F.world.element[k] === e1[k]));
+  check('法阵的读数 = 世界的 9 数：sgSigil(焰 / 法阵).dials 30 键（21 + 9），世界 9 键都等于 plot.base（含量 / 粒 / 纯 / 时）',
     (() => {
       const d1 = F.sgSigil(M['焰']).dials, d2 = F.sgSigil(M['法阵']).dials, b = F.world.plot.base;
-      return F.PHASE_KEYS.every(k => d1[k] === b[k] && d2[k] === b[k]) && Math.abs(d1.heat - 0.25) < 1e-12;
+      return Object.keys(d1).length === 30 && Object.keys(d2).length === 30 &&
+        F.WORLD_KEYS.every(k => d1[k] === b[k] && d2[k] === b[k]) && Math.abs(d1.heat - 0.25) < 1e-12 &&
+        Math.abs(d1.grain - 0.55) < 1e-12 && Math.abs(d1.purity - 0.60) < 1e-12 &&
+        Math.abs(d1.mass - 1.0) < 1e-12 && d1.age === 0;
     })());
   const heatOn = terrain => {
     reset(); F.world.plot.terrain = terrain; F.world.plot.base = Object.assign({}, F.TERRAINS[terrain]);
@@ -295,20 +301,23 @@ console.log('== C. 运行时世界补 Ward / Temper（v1.10，与 tools/sigil_co
     Math.abs(heatOn('earth') - 0.15) < 1e-9 && Math.abs(heatOn('water') - 0.21) < 1e-9 &&
     Math.abs(heatOn('ember') - 0.48) < 1e-9);
   reset();
-  F.setPlotState({ heat: 0.86, bond: 0.17, crystal: 0.02, plasma: 0.24, fluid: 0.74 });
+  F.setPlotState({ heat: 0.86, bond: 0.17, crystal: 0.02, plasma: 0.24, fluid: 0.74, mass: 1.0, grain: 0.15, purity: 0.85, age: 0.0 });
   F.ink.lastMeasure = M['焰'];
   F.applyWorldToField();
-  check('setPlotState 直接设世界 5 数 → plot.base 与场（P.heat / P.phase / spell.bond·sigma·life·pulseAmp）',
+  check('setPlotState 直接设世界 9 数 → plot.base（含量 / 粒 / 纯 / 时）与场（P.heat / P.phase / spell.bond·sigma·life·pulseAmp）',
     Math.abs(F.world.plot.base.heat - 0.86) < 1e-12 && Math.abs(F.world.plot.base.fluid - 0.74) < 1e-12 &&
+    Math.abs(F.world.plot.base.mass - 1.0) < 1e-12 && Math.abs(F.world.plot.base.grain - 0.15) < 1e-12 &&
+    Math.abs(F.world.plot.base.purity - 0.85) < 1e-12 && F.world.plot.base.age === 0 &&
     Math.abs(P.heat - 0.86) < 1e-12 && Math.abs(P.phase[0] - 0.02) < 1e-6 &&
     Math.abs(P.phase[1] - 0.24) < 1e-6 && Math.abs(P.phase[2] - 0.74) < 1e-6 &&
     Math.abs(F.spell.bond - 0.17) < 1e-12 && Math.abs(F.spell.sigma - (1.2 + 4 * (1 - 0.17))) < 1e-12 &&
     Math.abs(F.spell.life - (1.2 + 2.4 * 0.17)) < 1e-12 &&
     Math.abs(F.spell.pulseAmp - (0.025 + 0.085 * (1 - 0.17) * (0.35 + 0.65 * M['焰'].cont))) < 1e-12);
   F.sgRun(F.sgEv(letV('焰', SP.call('temper', SP.v('v'), SP.lit(1.0)))));
-  check('火焰例子：世界设 热 .86 / 键 .17 / 晶 .02 / 浆 .24 / 流 .74 + temper(焰, 1) → element 同值（荷 1 = 完整反映）；法阵不改世界',
-    F.PHASE_KEYS.every(k => Math.abs(F.world.element[k] - F.world.plot.base[k]) < 1e-12) &&
-    Math.abs(F.world.plot.base.heat - 0.86) < 1e-12 && Math.abs(F.world.element.heat - 0.86) < 1e-12);
+  check('火焰例子：世界设 9 数（热 .86 / 键 .17 / 晶 .02 / 浆 .24 / 流 .74 / 量 1 / 粒 .15 / 纯 .85 / 时 0）+ temper(焰, 1) → element 9 数同值（荷 1 = 完整反映）；法阵不改世界',
+    F.WORLD_KEYS.every(k => Math.abs(F.world.element[k] - F.world.plot.base[k]) < 1e-12) &&
+    Math.abs(F.world.plot.base.heat - 0.86) < 1e-12 && Math.abs(F.world.element.heat - 0.86) < 1e-12 &&
+    Math.abs(F.world.element.grain - 0.15) < 1e-12 && Math.abs(F.world.element.purity - 0.85) < 1e-12);
   check('没有墨迹测量的图式项 temper → no measure（sgCall 与 lowerSigil 都拒）',
     refOf(() => F.sgEv(SP.call('temper', SG.sealed, SP.lit(0.6)))) === 'no measure' &&
     F.lowerSigil(null, 'Temper', { payload: 0.6 }).why === 'no measure');
@@ -343,6 +352,15 @@ console.log('== C. 运行时世界补 Ward / Temper（v1.10，与 tools/sigil_co
     hE1.shape === 'field' && hE2.shape === 'field' &&
     hM1.shape === 'event' && hM1.ev.kind === 'Temper' &&
     hM2.shape === 'event' && hM2.ev.kind === 'Temper');
+  const MASSY = SL.atom('mass', '>=', 0.5);
+  const massOrMan = k => letV(k, SP.if(SQ.holds('v', MASSY), SP.call('temper', SP.v('v'), SP.lit(0.6)), SP.call('manifest', SP.v('v'))));
+  reset();
+  const mM1 = F.sgEv(massOrMan('焰'));
+  reset(); F.setPlotState({ mass: 0.30 });
+  const mM2 = F.sgEv(massOrMan('焰'));
+  check('if holds(v, mass ≥ 0.5) 读世界：土（量 1.00）→ Temper；世界量 0.30 → manifest（场）',
+    mM1.shape === 'event' && mM1.ev.kind === 'Temper' && mM2.shape === 'field');
+  reset();
 }
 
 console.log('== D. 命名层（v1.11，§14，仅展示）+ 库命名空间（lib.field / lib.plant / lib.ward / lib.element）==');
@@ -399,11 +417,13 @@ console.log('== E. P22/P23 temper 接进 3D：world.element → writeElementUnif
   F.sgRun(F.sgEv(letV('焰', SP.call('temper', SP.v('v'), SP.lit(0.6)))));
   const e = W.element;
   F.writeElementUniforms();
-  check('有元素 → P.elem = 1；落点 = 地块锚点 + ElemOffset（x 0.42 / y groundY / z 0）；5 个相态数逐个写进 uniform',
+  check('有元素 → P.elem = 1；落点 = 地块锚点 + ElemOffset（x 0.42 / y groundY / z 0）；9 数逐个写进 uniform（相态 5 + 量 / 粒 / 纯）',
     P.elem === 1 && Math.abs(P.elemPos[0] - (W.plot.x + F.WRULES.ElemOffset)) < 1e-6 &&
     Math.abs(P.elemPos[1] - (-1.06)) < 1e-6 && Math.abs(P.elemPos[2] - W.plot.z) < 1e-6 &&
     P.elemHeat === e.heat && P.elemBond === e.bond && P.elemCry === e.crystal &&
-    P.elemPla === e.plasma && P.elemFlu === e.fluid && P.elemSeed === e.seed && P.elemFuel === 0.6);
+    P.elemPla === e.plasma && P.elemFlu === e.fluid && P.elemSeed === e.seed &&
+    Math.abs(P.elemMass - 0.6) < 1e-12 && Math.abs(P.elemGrain - 0.33) < 1e-9 &&
+    Math.abs(P.elemPurity - 0.36) < 1e-9);
   check('age 0 → 生长包络 0（P.elemSize = 0：刚调质时还没显形）', P.elemSize === 0);
 
   F.tickWorld(1.0);
@@ -419,8 +439,8 @@ console.log('== E. P22/P23 temper 接进 3D：world.element → writeElementUnif
   // 单帧快进：worldAdvanceTo 同时推进花与调质物（同一个钟）
   F.worldAdvanceTo(6.0);
   F.writeElementUniforms();
-  check('worldAdvanceTo(6)（只有元素）→ age ≈ 6.0（1/30 s 步长），grow ≈ 1，P.elemSize ≈ 0.244',
-    Math.abs(W.element.age - 6.0) < 0.05 && Math.abs(P.elemSize - 0.244) < 1e-4);
+  check('worldAdvanceTo(6)（只有元素）→ 时到 1 成熟（到 1 停），grow = 1−e^−3 ≈ 0.9502，P.elemSize ≈ 0.232',
+    Math.abs(W.element.age - 1.0) < 1e-9 && Math.abs(P.elemSize - 0.23184) < 1e-3);
 
   // 开关：?elem=0 / ?world=0 → uElemW = 0（金标）
   P.elemOn = 0.0; F.writeElementUniforms();
@@ -434,23 +454,27 @@ console.log('== E. P22/P23 temper 接进 3D：world.element → writeElementUnif
   reset(); F.setPlotTerrain('ember');
   F.sgRun(F.sgEv(letV('环', SP.call('temper', SP.v('v'), SP.lit(0.6)))));
   F.tickWorld(6.0); F.writeElementUniforms();
-  check('setPlotTerrain(余烬) + temper(环, 0.6) → 世界 5 数 × 0.6（热 0.48 / 键 0.12 / 晶 0.03 / 浆 0.36 / 流 0.21）',
+  check('setPlotTerrain(余烬) + temper(环, 0.6) → 世界 9 数 × 0.6（热 0.48 / 键 0.12 / 晶 0.03 / 浆 0.36 / 流 0.21 / 量 0.60 / 粒 0.42 / 纯 0.24）',
     W.plot.terrain === 'ember' && Math.abs(P.elemHeat - 0.48) < 1e-9 &&
     Math.abs(P.elemBond - 0.12) < 1e-9 && Math.abs(P.elemCry - 0.03) < 1e-9 &&
-    Math.abs(P.elemPla - 0.36) < 1e-9 && Math.abs(P.elemFlu - 0.21) < 1e-9);
+    Math.abs(P.elemPla - 0.36) < 1e-9 && Math.abs(P.elemFlu - 0.21) < 1e-9 &&
+    Math.abs(P.elemMass - 0.60) < 1e-9 && Math.abs(P.elemGrain - 0.42) < 1e-9 &&
+    Math.abs(P.elemPurity - 0.24) < 1e-9);
   check('世界元素没有 name 字段；展示名 = nameOf(element, terrainEps(terrain)) 现算（六通道之一，仅展示）',
     W.element.name === undefined &&
     Object.keys(F.B5_CHANNELS).indexOf(F.nameOf(W.element, F.terrainEps('ember'))) >= 0 &&
     Object.keys(F.nameWeights(W.element, F.terrainEps('ember'))).length === 6);
 
-  // P23 / v1.16：火焰例子 —— 世界 5 数设成 热 .86 / 键 .17 / 晶 .02 / 浆 .24 / 流 .74（?state=）+ 焰 + 荷 1
-  reset(); F.setPlotState({ heat: 0.86, bond: 0.17, crystal: 0.02, plasma: 0.24, fluid: 0.74 });
+  // P23 / v1.17：火焰例子 —— 世界 9 数设成 热 .86 / 键 .17 / 晶 .02 / 浆 .24 / 流 .74 / 量 1 / 粒 .15 / 纯 .85 / 时 0 + 焰 + 荷 1
+  reset(); F.setPlotState({ heat: 0.86, bond: 0.17, crystal: 0.02, plasma: 0.24, fluid: 0.74, mass: 1.0, grain: 0.15, purity: 0.85, age: 0.0 });
   F.sgRun(F.sgEv(letV('焰', SP.call('temper', SP.v('v'), SP.lit(1.0)))));
   F.tickWorld(6.0); F.writeElementUniforms();
-  check('火焰例子：世界设 热 .86 / 键 .17 / 晶 .02 / 浆 .24 / 流 .74 + temper(焰, 1) → uniform 同值（荷 1 = 完整反映）',
+  check('火焰例子：世界设 9 数（热 .86 / 键 .17 / 晶 .02 / 浆 .24 / 流 .74 / 量 1 / 粒 .15 / 纯 .85 / 时 0）+ temper(焰, 1) → uniform 同值（荷 1 = 完整反映）',
     Math.abs(P.elemHeat - 0.86) < 1e-9 && Math.abs(P.elemBond - 0.17) < 1e-9 &&
     Math.abs(P.elemCry - 0.02) < 1e-9 && Math.abs(P.elemPla - 0.24) < 1e-9 &&
-    Math.abs(P.elemFlu - 0.74) < 1e-9 && P.elemFuel === 1);
+    Math.abs(P.elemFlu - 0.74) < 1e-9 && Math.abs(P.elemMass - 1.0) < 1e-9 &&
+    Math.abs(P.elemGrain - 0.15) < 1e-9 && Math.abs(P.elemPurity - 0.85) < 1e-9 &&
+    Math.abs(W.element.age - 1.0) < 1e-9);
   check('场（法阵）也读同一组世界 5 数：P.heat = .86、P.phase = (.02, .24, .74)、spell.bond = .17',
     Math.abs(P.heat - 0.86) < 1e-12 && Math.abs(P.phase[0] - 0.02) < 1e-6 &&
     Math.abs(P.phase[1] - 0.24) < 1e-6 && Math.abs(P.phase[2] - 0.74) < 1e-6 &&
@@ -467,5 +491,5 @@ if (fails.length) {
   for (const f of fails) console.log('  - ' + f);
   process.exitCode = 1;
 } else {
-  console.log('运行时探针：' + total + ' / ' + total + ' ok（index.html 里的 v1.6 逻辑拓扑 + v1.7 控制流 + v1.10 Ward / Temper + v1.11 命名层 / 库命名空间 + P22 temper 接进 3D + P23 火焰例子 + v1.16 世界持有相态 5 数）');
+  console.log('运行时探针：' + total + ' / ' + total + ' ok（index.html 里的 v1.6 逻辑拓扑 + v1.7 控制流 + v1.10 Ward / Temper + v1.11 命名层 / 库命名空间 + P22 temper 接进 3D + P23 火焰例子 + v1.17 世界 9 数）');
 }
