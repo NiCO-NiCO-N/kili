@@ -15,10 +15,12 @@
 //   v1.7：if 在程序层（分支是时间，不是结构）；for 的次数可以来自法阵（count(v,'fold') = 瓣数 A）——
 //     条件是划/交/触，次数是 rep 的 m；分支与迭代本身不上墨迹。
 // 值：sigil（图式项 + 读数 + 参数）/ field / event / batch（事件批，run 按序交世界）/ closure；带墨迹测量的值还带 M（Measure）
-// 参数（dials）：26 维，全是测量 M 的纯函数 —— 拓扑 5（rings/flow/depth/fold/seal，法阵 = 满刻度）
-//   + 相态 5（heat/bond/crystal/plasma/fluid）+ 形态 16（fill/bend/spin/stretch/spread/drift + h1..h8 + cont + seed）；
-//   没有 M 时只有拓扑 5 维（readParams 在 index.html）。
-//   三组各管一件事：拓扑 5 → 能力（协议）；相态 5 → 物质（temper 的设定值）；形态 16 → 场的样子（不决定物质，§22）。
+// 参数（dials）：v1.16 逻辑翻正 —— 墨迹只给 21 维（拓扑 5 + 形态 16）；相态 5 属世界，法阵反映它。
+//   拓扑 5（rings/flow/depth/fold/seal，法阵 = 满刻度）→ 能力（协议）
+//   形态 16（fill/bend/spin/stretch/spread/drift + h1..h8 + cont + seed）→ 场的样子（不决定物质，§22）
+//   相态 5（heat/bond/crystal/plasma/fluid）→ 世界持有（`plot.base`：地形给基底，也可直接设）；带世界的 dials(prof, M, st)
+//   把它并进读数（26 维）—— 公式里的 heat ≥ 0.8 读的是法阵所在世界，不是墨迹。
+//   没有 M 时只有拓扑 5 维（readParams 在 index.html）；没有世界时 dials 只有 21 维。
 // 公式（L）：atom(dial, cmp, k) | and | or | not —— 协议与逻辑条件是同一种公式；
 //   法阵是让公式真或假的模型（atom 就是法阵上的一个读数事实）。
 // 标准库：manifest / generate / alter / move / destroy / ward / temper（LIB 里的普通函数，核心 ev 不认识它们）
@@ -27,8 +29,8 @@
 // 命名层（v1.11，§14，仅展示）：名字不是类型 —— 元素 = 5 个连续数；nameOf(state, eps) 把它投到 B⁵
 //   （α=η=heat、β=plasma、γ=crystal、ε=地形偏移），六通道高斯软权重（σ_G = 0.25）；世界与场都不读它。
 // 世界是数据：CATALOG（法术 = 一行）、TERRAINS（基底相态 = 数据）。没有物品表：temper 不匹配名字。
-//   temper(v, pay)：state = base + pay·(phase(v) − base) —— 把地块的基底相态按荷拉向法阵的相态；
-//   元素 = 这 5 个连续数（物质 × 相），不是名字；同一张法阵在不同基底上结果不同（环不代表任何东西）。
+//   temper(v, pay)：state = base × clamp(pay) —— 世界设 5 个数（plot.base），法阵反映它；荷 = 耦合强度
+//   （荷 1 = 完整反映、荷 0 = 无）；元素 = 这 5 个连续数（物质 × 相），不是名字；法阵不改世界，也不自设相态。
 // 求值是纯的；效果只发生在 run() 里（把事件交给 World.receive）。
 // 金标：① 29 条墨迹 → 图式项 → prof == measureInk（C/P/N/A/S）
 //       ② 29 条可画（封对包含向上封闭） ③ 29 条 pretty ↔ 项互逆
@@ -179,11 +181,13 @@ function evalSigil(t) {
 //   rings = C/3   flow = P/8   depth = N/3   fold = A/8   seal = S/3
 const FULL = { rings: 3, flow: 8, depth: 3, fold: 8, seal: 3 };
 const DIAL_OF = { rings: 'C', flow: 'P', depth: 'N', fold: 'A', seal: 'S' };
-// 拓扑五维永远有；带测量 M 时并入 readParams(M) 的几何 / 谱 / 物质 / 材质（26 维）。
-function dials(prof, M) {
+// 拓扑五维永远有；带测量 M 时并入 readParams(M) 的形态 16 维（21 维）；
+// 带世界 5 数 st 时再并入相态 5（26 维）—— 相态读的是世界（反映），不是墨迹（v1.16）。
+function dials(prof, M, st) {
   const d = {};
   for (const k of Object.keys(FULL)) d[k] = prof[DIAL_OF[k]] / FULL[k];
   if (M && F.readParams) Object.assign(d, F.readParams(M));
+  if (st) Object.assign(d, phaseOf(st));
   return d;
 }
 
@@ -290,8 +294,9 @@ function guardProto(proto, v, name) {
 }
 
 // ---------------------------------------------------------------- 相态（物质 × 相）与基底（数据）
-// 元素不改变形态（§22）：相态只读 5 个物质读数（heat/bond/crystal/plasma/fluid），
-// 拓扑 5 维（能做什么）与形态 16 维（长什么样）都不参与；没有物品表、没有名字匹配。
+// 元素不改变形态（§22）：相态是 5 个数（heat/bond/crystal/plasma/fluid），不读拓扑 5 维（能做什么）
+// 与形态 16 维（长什么样）；没有物品表、没有名字匹配。
+// v1.16：这 5 个数属于世界（`plot.base`：地形给基底 TERRAINS，也可直接设）；法阵的相态读数 = 它所在世界的 5 数。
 const PHASE_KEYS = ['heat', 'bond', 'crystal', 'plasma', 'fluid'];
 const TERRAINS = {
   earth: { heat: 0.25, bond: 0.65, crystal: 0.70, plasma: 0.10, fluid: 0.20 },
@@ -303,11 +308,11 @@ function phaseOf(d) {
   for (const k of PHASE_KEYS) o[k] = d[k];
   return o;
 }
-// 调质：地块的基底相态按荷（0..1）拉向法阵的相态设定
-function temperState(base, phase, pay) {
+// 调质：state = 世界 5 数 × clamp(pay)（荷 = 耦合强度：荷 1 完整反映、荷 0 无）—— 法阵不改世界
+function temperState(base, pay) {
   const k = Math.max(0, Math.min(1, Number(pay) || 0));
   const o = {};
-  for (const q of PHASE_KEYS) o[q] = base[q] + k * (phase[q] - base[q]);
+  for (const q of PHASE_KEYS) o[q] = base[q] * k;
   return o;
 }
 
@@ -348,7 +353,7 @@ function nameOf(st, eps) {
   return best;
 }
 function terrainEps(t) {
-  const b = TERRAINS[t] || TERRAINS.earth;
+  const b = (t && typeof t === 'object') ? t : (TERRAINS[t] || TERRAINS.earth);
   return b.heat - 0.5;
 }
 
@@ -523,7 +528,7 @@ class World {
     const entry = CATALOG[ev.kind];
     if (!entry) throw new Refused('unknown event: ' + ev.kind);
     if (this.plot.burned) throw new Refused('burned');
-    const ctx = { prof: ev.prof, M: ev.M || null, dials: dials(ev.prof, ev.M || null),
+    const ctx = { prof: ev.prof, M: ev.M || null, dials: dials(ev.prof, ev.M || null, this.plot.base),
                   plot: this.plot, plant: this.plant, element: this.element };
     (entry.args || []).forEach((k, i) => { ctx[k] = ev.args[i]; });
     if (entry.need && !this[entry.need]) throw new Refused('no target');
@@ -542,9 +547,9 @@ class World {
       case 'not': if (getPath(ctx, st[1])) throw new Refused(st[2]); return;
       case 'payload>0': if (!(ctx.payload > 0)) throw new Refused(st[1]); return;
       case 'temperState': {
-        // 调参：把地块的基底相态按荷拉向法阵的相态设定（不匹配名字、不查表）
-        if (!ctx.M) throw new Refused(st[1]);   // 相态必须从墨迹测量来
-        ctx.state = temperState(ctx.plot.base, phaseOf(ctx.dials), ctx.payload);
+        // 调质（v1.16）：世界 5 数（plot.base）× 荷 —— 法阵只反映世界，不自设相态（不匹配名字、不查表）
+        if (!ctx.M) throw new Refused(st[1]);   // 调质是法阵的事件：要墨迹测量
+        ctx.state = temperState(ctx.plot.base, ctx.payload);
         return;
       }
       case 'lt': if (!(val(st[1], ctx) < val(st[2], ctx))) throw new Refused(st[3]); return;
@@ -605,15 +610,16 @@ const V = {
 };
 const E = name => ev(V[name]);
 // v1.4：从夹具墨迹构造带测量的值（参数 = 拓扑 + 几何 + 谱 + 物质 + 材质）
-function inkVal(name) {
+function inkVal(name, st) {
   const c = cases.find(x => x[0] === name) || cases.find(x => x[0].includes(name));
   if (!c) throw new Error('no fixture: ' + name);
   const M = F.measureInk(c[1]);
   const r = parseSigil(c[1], M);
   const prof = ST.prof(r.term);
-  return { shape: 'sigil', term: r.term, prof, M, dials: dials(prof, M) };
+  // 缺省世界 = 土（与运行时的默认 plot.base 一致）：相态 5 键读的是世界，不是墨迹
+  return { shape: 'sigil', term: r.term, prof, M, dials: dials(prof, M, st || TERRAINS.earth) };
 }
-const iv = name => P.lit(inkVal(name));   // 把带测量的值当程序层字面量
+const iv = (name, st) => P.lit(inkVal(name, st));   // 把带测量的值当程序层字面量（可带世界 5 数）
 
 console.log('== A. 墨迹 → 图式项 → 值：prof == 测量 ==');
 {
@@ -724,18 +730,23 @@ console.log('== E. 程序层（施法动作；不可画）==');
     ST.isSigil(V.法阵) === true && ST.isSigil(P.v('x')) === false);
 }
 
-console.log('== F. 参数 = 测量读数：拓扑 5（能力）+ 相态 5（物质）+ 形态 16（场）==');
+console.log('== F. 参数 = 测量读数：拓扑 5（能力）+ 形态 16（场）；相态 5 属世界（反映，v1.16）==');
 {
   const v法阵 = inkVal('法阵'), v环 = inkVal('环'), v焰 = inkVal('焰'), v盘 = inkVal('盘'), v涡 = inkVal('涡');
-  const d法阵 = v法阵.dials, d环 = v环.dials, d焰 = v焰.dials;
+  const d法阵 = v法阵.dials, d焰 = v焰.dials;
   check('法阵 = 拓扑满刻度：rings / flow / depth / fold / seal 全 1.00',
     ['rings', 'flow', 'depth', 'fold', 'seal'].every(k => Math.abs(d法阵[k] - 1) < 1e-12));
-  check('参数向量 26 维 = 拓扑 5 + 相态 5 + 形态 16（几何 6 + 谱 9 + seed）',
+  check('墨迹参数向量 21 维 = 拓扑 5 + 形态 16（几何 6 + 谱 9 + seed）；没有相态 5 键（相态属世界）',
+    Object.keys(dials(v法阵.prof, v法阵.M)).length === 21 &&
+    ['fill', 'bend', 'spin', 'stretch', 'spread', 'drift', 'cont', 'h1', 'h8', 'seed'].every(k => typeof d法阵[k] === 'number') &&
+    PHASE_KEYS.every(k => !(k in dials(v法阵.prof, v法阵.M))));
+  check('带世界 5 数 → 26 维 = 21 + 世界相态 5（inkVal 缺省世界 = 土：热 .25 / 键 .65 / 晶 .70 / 浆 .10 / 流 .20）',
     Object.keys(d法阵).length === 26 &&
-    ['fill', 'bend', 'spin', 'stretch', 'spread', 'drift', 'cont', 'h1', 'h8',
-     'crystal', 'plasma', 'fluid', 'heat', 'bond', 'seed'].every(k => typeof d法阵[k] === 'number'));
-  check('没有墨迹测量 ⇒ 只有拓扑 5 维（dials(prof) 没有 fill / h3）',
-    Object.keys(dials(E('法阵').prof)).length === 5 && dials(E('法阵').prof).fill === undefined);
+    PHASE_KEYS.every(k => Math.abs(d法阵[k] - TERRAINS.earth[k]) < 1e-12) &&
+    Math.abs(d法阵.heat - 0.25) < 1e-12 && Math.abs(d法阵.bond - 0.65) < 1e-12 && Math.abs(d法阵.crystal - 0.70) < 1e-12);
+  check('没有墨迹测量 ⇒ 只有拓扑 5 维（dials(prof) 没有 fill / h3 / heat）',
+    Object.keys(dials(E('法阵').prof)).length === 5 && dials(E('法阵').prof).fill === undefined &&
+    dials(E('法阵').prof).heat === undefined);
   check('盘 / 涡 / 焰 的拓扑五维完全相同（0, 1/8, 0, 0, 0）—— 拓扑不参与相态',
     [v盘, v涡, v焰].every(v => ['rings', 'flow', 'depth', 'fold', 'seal'].every(k => Math.abs(v.dials[k] - d焰[k]) < 1e-12)));
   check('几何分开它们：焰 fill 1.00 · bend 0.88 · cont 0.01；盘 fill 1.00 · bend 0.71；涡 fill 0.21 · bend 0.73 · cont 0.55',
@@ -750,55 +761,54 @@ console.log('== F. 参数 = 测量读数：拓扑 5（能力）+ 相态 5（物�
   check('stretch 读羽流（3.10 → 0.512）；spin 带符号（羽流手性 −1 → −0.039，焰 +0.885）',
     inkVal('羽流').dials.stretch > 0.4 && inkVal('羽流').dials.spin < 0 && d焰.spin > 0.8);
 
-  // —— 相态 5 维：只读物质，不读拓扑 / 形态（元素不改变形态，§22）——
-  const ph = v => phaseOf(v.dials);
-  check('相态只有 5 个键（heat / bond / crystal / plasma / fluid）—— 拓扑 5 与形态 16 不在里面',
-    Object.keys(ph(v焰)).join(',') === 'heat,bond,crystal,plasma,fluid' &&
-    ['rings', 'flow', 'depth', 'fold', 'seal', 'fill', 'bend', 'cont', 'h3'].every(k => !(k in ph(v焰))));
-  check('元素不改变形态：盘 与 焰 的相态逐位相同（热 0.897 / 键 0.15 / 流体 1）—— 只有形态不同',
-    PHASE_KEYS.every(k => Math.abs(ph(v盘)[k] - ph(v焰)[k]) < 1e-12));
-  check('元素不改变形态：环 / 椭圆 / 双子 的相态几乎相同（冷、束缚、晶相）',
-    Math.abs(ph(v环).heat - ph(inkVal('椭圆')).heat) < 0.02 && Math.abs(ph(v环).bond - ph(inkVal('椭圆')).bond) < 1e-9 &&
-    Math.abs(ph(v环).heat - ph(inkVal('双子')).heat) < 0.02 && Math.abs(ph(v环).crystal - ph(inkVal('双子')).crystal) < 1e-9);
-  check('相态只由物质读数决定：环 = heat 0.396 / bond 0.55 / 晶 1（没有 rings / seal 这类形状项）',
-    Math.abs(ph(v环).heat - 0.3955) < 0.01 && Math.abs(ph(v环).bond - 0.55) < 0.01 && Math.abs(ph(v环).crystal - 1) < 1e-9);
+  // —— 相态 5 数 = 世界的 5 数（法阵反映它；墨迹不产相态）——
+  check('法阵的相态读数 = 它所在世界的 5 数：同一世界里 焰 / 环 / 法阵 / 盘 的相态逐位相同',
+    [v焰, v环, v法阵, v盘].every(v => PHASE_KEYS.every(k => v.dials[k] === v焰.dials[k])) &&
+    PHASE_KEYS.every(k => v焰.dials[k] === TERRAINS.earth[k]));
+  check('换世界 → 相态读数跟着变：水（热 .35 / 流 .85）、余烬（热 .80 / 浆 .60）—— 墨迹不动',
+    PHASE_KEYS.every(k => inkVal('焰', TERRAINS.water).dials[k] === TERRAINS.water[k]) &&
+    PHASE_KEYS.every(k => inkVal('焰', TERRAINS.ember).dials[k] === TERRAINS.ember[k]) &&
+    Math.abs(inkVal('焰', TERRAINS.water).dials.heat - 0.35) < 1e-12 &&
+    Math.abs(inkVal('焰', TERRAINS.ember).dials.plasma - 0.60) < 1e-12 &&
+    Math.abs(inkVal('法阵', TERRAINS.water).dials.fluid - 0.85) < 1e-12);
+  check('相态只有 5 个键（heat / bond / crystal / plasma / fluid）—— 拓扑 5 与形态 16 不在 phaseOf 里',
+    Object.keys(phaseOf(TERRAINS.ember)).join(',') === 'heat,bond,crystal,plasma,fluid' &&
+    ['rings', 'flow', 'depth', 'fold', 'seal', 'fill', 'bend', 'cont', 'h3'].every(k => !(k in phaseOf(TERRAINS.ember))));
 
-  // —— 调质：temper(v, pay) = base + pay·(phase(v) − base) ——
+  // —— 调质：temper(v, pay) → state = 世界 5 数 × clamp(pay)（荷 = 耦合强度）——
   const base = TERRAINS.earth;
-  const s焰 = temperState(base, ph(v焰), 0.6);
-  check('temperState 是线性插值：base + pay·(phase − base)，pay 夹在 0..1',
-    PHASE_KEYS.every(k => Math.abs(s焰[k] - (base[k] + 0.6 * (ph(v焰)[k] - base[k]))) < 1e-12) &&
-    PHASE_KEYS.every(k => Math.abs(temperState(base, ph(v焰), 2)[k] - ph(v焰)[k]) < 1e-12) &&
-    PHASE_KEYS.every(k => Math.abs(temperState(base, ph(v焰), 0)[k] - base[k]) < 1e-12));
+  const s焰 = temperState(base, 0.6);
+  check('temperState(base, pay) = base × clamp(pay)：土 × 0.6 = 热 .15 / 键 .39 / 晶 .42 / 浆 .06 / 流 .12；pay ≥ 1 → 基底、pay 0 → 0',
+    PHASE_KEYS.every(k => Math.abs(s焰[k] - base[k] * 0.6) < 1e-12) &&
+    Math.abs(s焰.heat - 0.15) < 1e-12 && Math.abs(s焰.bond - 0.39) < 1e-12 &&
+    Math.abs(s焰.crystal - 0.42) < 1e-12 && Math.abs(s焰.plasma - 0.06) < 1e-12 && Math.abs(s焰.fluid - 0.12) < 1e-12 &&
+    PHASE_KEYS.every(k => Math.abs(temperState(base, 2)[k] - base[k]) < 1e-12) &&
+    PHASE_KEYS.every(k => Math.abs(temperState(base, 0)[k]) < 1e-12));
   const c = LIB.temper(v焰, 0.6);
   check('temper(焰, 0.6) → 事件 Temper（不带名字）', c.shape === 'event' && c.kind === 'Temper');
   const W = new World();
   const r = run(ev(P.call('temper', iv('焰'), P.lit(0.6))), W);
-  check('土基底 temper(焰, 0.6) → element = 5 个相态数（heat 0.638 / bond 0.35 / fluid 0.68 / crystal 0.28），没有 kind',
+  check('土基底 temper(焰, 0.6) → element = 世界 5 数 × 0.6（热 .15 / 键 .39 / 晶 .42 / 浆 .06 / 流 .12），没有 kind',
     r[0].ok && W.element && !('kind' in W.element) &&
-    Math.abs(W.element.heat - 0.6382) < 1e-3 && Math.abs(W.element.bond - 0.35) < 1e-3 &&
-    Math.abs(W.element.fluid - 0.68) < 1e-3 && Math.abs(W.element.crystal - 0.28) < 1e-3 && W.element.fuel === 0.6);
+    Math.abs(W.element.heat - 0.15) < 1e-12 && Math.abs(W.element.bond - 0.39) < 1e-12 &&
+    Math.abs(W.element.crystal - 0.42) < 1e-12 && Math.abs(W.element.plasma - 0.06) < 1e-12 &&
+    Math.abs(W.element.fluid - 0.12) < 1e-12 && W.element.fuel === 0.6);
   const W2 = new World();
   run(ev(P.call('temper', iv('盘'), P.lit(0.6))), W2);
-  check('土基底 temper(盘, 0.6) 与 temper(焰, 0.6) 状态逐位相同（同物质，不同形态）',
-    PHASE_KEYS.every(k => Math.abs(W2.element[k] - W.element[k]) < 1e-12));
   const W环 = new World();
   run(ev(P.call('temper', iv('环'), P.lit(0.6))), W环);
-  check('土基底 temper(环, 0.6) → 冷、束缚、晶相（heat 0.337 / bond 0.59 / crystal 0.88），不是任何「火」',
-    Math.abs(W环.element.heat - 0.3373) < 1e-3 && Math.abs(W环.element.bond - 0.59) < 1e-3 &&
-    Math.abs(W环.element.crystal - 0.88) < 1e-3 && W环.element.heat < 0.5 && W环.element.bond > 0.5);
+  const W法 = new World();
+  const r法 = run(ev(P.call('temper', iv('法阵'), P.lit(0.6))), W法);
+  check('法阵不设相态：temper(盘 / 环 / 法阵, 0.6) @ 土 与 temper(焰, 0.6) 逐位相同（法阵只反映世界）',
+    r法[0].ok && [W2, W环, W法].every(Wx => PHASE_KEYS.every(k => Math.abs(Wx.element[k] - W.element[k]) < 1e-12)));
   const W水 = new World('water'), W烬 = new World('ember');
   run(ev(P.call('temper', iv('环'), P.lit(0.6))), W水);
   run(ev(P.call('temper', iv('环'), P.lit(0.6))), W烬);
-  check('同一张环，三种基底 → 三种状态：土 heat 0.337 / 水 0.377 / 余烬 0.557（环不代表任何东西）',
-    Math.abs(W环.element.heat - 0.3373) < 1e-3 && Math.abs(W水.element.heat - 0.3773) < 1e-3 &&
-    Math.abs(W烬.element.heat - 0.5573) < 1e-3 &&
-    Math.abs(W水.element.crystal - 0.64) < 1e-3 && Math.abs(W烬.element.crystal - 0.62) < 1e-3);
-  const W法 = new World();
-  const r法 = run(ev(P.call('temper', iv('法阵'), P.lit(0.6))), W法);
-  check('土基底 temper(法阵, 0.6) 也成立（不匹配任何物品，也不被拒收）：冷、强束缚、晶相',
-    r法[0].ok && Math.abs(W法.element.heat - 0.1992) < 1e-3 && Math.abs(W法.element.bond - 0.812) < 1e-3);
-  check('没有墨迹测量的图式值 temper → no measure（相态必须从墨迹来）',
+  check('世界设成什么，调质物就是什么 × 荷：土 热 .15 / 水 .21 / 余烬 .48（同一张环；晶 土 .42 / 水 .06 / 余烬 .03）',
+    Math.abs(W环.element.heat - 0.15) < 1e-12 && Math.abs(W水.element.heat - 0.21) < 1e-12 &&
+    Math.abs(W烬.element.heat - 0.48) < 1e-12 &&
+    Math.abs(W水.element.crystal - 0.06) < 1e-12 && Math.abs(W烬.element.crystal - 0.03) < 1e-12);
+  check('没有墨迹测量的图式值 temper → no measure（调质是法阵的事件，要墨迹测量）',
     run(ev(P.call('temper', ST.port, P.lit(0.6))), new World())[0].code === 'no measure');
   check('同地块再 temper → occupied', run(ev(P.call('temper', iv('焰'), P.lit(0.6))), W)[0].code === 'occupied');
   check('荷 0 → no payload', run(ev(P.call('temper', iv('焰'), P.lit(0))), new World())[0].code === 'no payload');
@@ -839,7 +849,7 @@ console.log('== G. 名录是数据：加一个法术 = 加一行 ==');
   delete CATALOG.Blight;
 }
 
-console.log('== H. 逻辑语句：公式写在读数上（协议 / 相态 / if）==');
+console.log('== H. 逻辑语句：公式写在读数上（协议 / 相态（读世界）/ if）==');
 {
   const d = v => v.dials;
   const Q_or = L.or(L.atom('fold', '>=', 0.375), L.atom('flow', '>=', 0.5));
@@ -854,7 +864,9 @@ console.log('== H. 逻辑语句：公式写在读数上（协议 / 相态 / if�
   check('¬：¬(flow ≥ 1/4) —— 环真、法阵假',
     sat(Q_not, d(E('环'))) && !sat(Q_not, d(E('法阵'))));
   const HOT = L.atom('heat', '>=', 0.8);
-  check('相态也是公式：heat ≥ 0.8 —— 焰真、法阵假', sat(HOT, d(inkVal('焰'))) === true && sat(HOT, d(inkVal('法阵'))) === false);
+  check('相态也是公式（读世界，v1.16）：heat ≥ 0.8 —— 土（热 .25）焰 / 法阵都假；世界设余烬（热 .80）焰 / 法阵都真',
+    sat(HOT, d(inkVal('焰'))) === false && sat(HOT, d(inkVal('法阵'))) === false &&
+    sat(HOT, d(inkVal('焰', TERRAINS.ember))) === true && sat(HOT, d(inkVal('法阵', TERRAINS.ember))) === true);
   check('谱也是公式：h8 ≥ 0.2 —— 法阵真、环假；h3 ≥ 0.3 —— 三瓣真、椭圆假',
     sat(L.atom('h8', '>=', 0.2), d(inkVal('法阵'))) && !sat(L.atom('h8', '>=', 0.2), d(inkVal('环'))) &&
     sat(L.atom('h3', '>=', 0.3), d(inkVal('三瓣'))) && !sat(L.atom('h3', '>=', 0.3), d(inkVal('椭圆'))));
@@ -863,14 +875,17 @@ console.log('== H. 逻辑语句：公式写在读数上（协议 / 相态 / if�
     ev(genOrMan(V.法阵)).shape === 'event' && ev(genOrMan(V.法阵)).kind === 'Generate');
   check('同一程序换成环 → manifest（场，不写世界）', ev(genOrMan(V.环)).shape === 'field');
   const hotOrMan = v => P.let('v', v, P.if(Q.holds('v', HOT), P.call('temper', P.v('v'), P.lit(0.6)), P.call('manifest', P.v('v'))));
-  check('if holds(v, heat ≥ 0.8) then temper(v, 0.6) else manifest(v)：焰 → 事件 Temper',
-    ev(hotOrMan(iv('焰'))).shape === 'event' && ev(hotOrMan(iv('焰'))).kind === 'Temper');
-  const W = new World();
-  const r = run(ev(hotOrMan(iv('焰'))), W);
-  check('这条 if 在世界里 → 土基底 element.heat 0.638（不是名字）', r[0].ok && Math.abs(W.element.heat - 0.6382) < 1e-3);
+  check('if holds(v, heat ≥ 0.8) then temper(v, 0.6) else manifest(v) 读世界：土 → 焰 走 manifest（场）；余烬 → 焰 走 Temper',
+    ev(hotOrMan(iv('焰'))).shape === 'field' &&
+    ev(hotOrMan(iv('焰', TERRAINS.ember))).shape === 'event' && ev(hotOrMan(iv('焰', TERRAINS.ember))).kind === 'Temper');
+  const W = new World('ember');
+  const r = run(ev(hotOrMan(iv('焰', TERRAINS.ember))), W);
+  check('这条 if 在世界里（余烬）→ element = 余烬 × 0.6：heat 0.48（不是名字）', r[0].ok && Math.abs(W.element.heat - 0.48) < 1e-12);
   const anyOf = v => P.let('v', v, P.if(Q.or(Q.holds('v', PROTOS.Cradle), Q.holds('v', HOT)), P.lit(1), P.lit(0)));
-  check('∨：holds(v, Cradle) ∨ holds(v, heat ≥ 0.8) 对 焰 与 法阵都真、环假',
-    ev(anyOf(iv('焰'))) === 1 && ev(anyOf(V.法阵)) === 1 && ev(anyOf(V.环)) === 0);
+  check('∨：holds(v, Cradle) ∨ holds(v, heat ≥ 0.8) —— 土世界：法阵 1、焰 0、环 0；余烬世界：焰 1、法阵 1',
+    ev(anyOf(P.lit(inkVal('法阵')))) === 1 && ev(anyOf(P.lit(inkVal('焰')))) === 0 &&
+    ev(anyOf(P.lit(inkVal('环')))) === 0 &&
+    ev(anyOf(P.lit(inkVal('焰', TERRAINS.ember)))) === 1 && ev(anyOf(P.lit(inkVal('法阵', TERRAINS.ember)))) === 1);
   const notCradle = v => P.let('v', v, P.if(Q.not(Q.holds('v', PROTOS.Cradle)), P.call('manifest', P.v('v')), P.call('generate', P.v('v'))));
   check('¬：if ¬holds(v, Cradle) then manifest else generate —— 环走 manifest、法阵走 generate',
     ev(notCradle(V.环)).shape === 'field' && ev(notCradle(V.法阵)).kind === 'Generate');

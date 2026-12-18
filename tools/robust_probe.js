@@ -145,9 +145,8 @@ check('抖动 ≤ 0.012：C/P/N/S 逐条不变（' + topN + ' 次）', coreFlip 
 console.log('  诚实边界：A（瓣数）在直线类墨迹（划的穿圈笔）上贴着 0.04 的底噪门槛，抖动 0.012 会 0↔5 翻；' +
   '逻辑节点本身不变（Not 仍在）。');
 
-console.log('== D. 26 维参数：抖动下每个读数的 max|Δ|（9 条夹具 × 变换 × 种子） ==');
-const KEYS = ['fill', 'bend', 'spin', 'stretch', 'spread', 'drift', 'cont', 'heat', 'bond',
-  'crystal', 'plasma', 'fluid', 'h3', 'h8', 'seed'];
+console.log('== D. 21 维参数（墨迹读数：拓扑 5 + 形态 16；相态 5 属世界）：抖动下每个读数的 max|Δ|（9 条夹具 × 变换 × 种子） ==');
+const KEYS = ['fill', 'bend', 'spin', 'stretch', 'spread', 'drift', 'cont', 'h3', 'h8', 'seed'];
 const base9 = [['环', SP.fixtures['环']], ['三瓣', SP.fixtures['三瓣']], ['椭圆', SP.fixtures['椭圆']],
   ['法阵', SP.fixtures['法阵']], ['羽流', SP.fixtures['羽流']], ['焰', SP.fixtures['焰']],
   ['盘', SP.fixtures['盘']], ['涡', SP.fixtures['涡']], ['双子', SP.fixtures['双子']]];

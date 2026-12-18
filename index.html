@@ -406,10 +406,10 @@
   <div class="pgroup" id="elemGroup">
     <h2>世界 · 调质 <span id="elemState">未点火</span></h2>
     <div class="hintline">
-      <b>temper(v, 荷)</b>：把地块的<b>基底相态</b>按荷拉向法阵的相态（无协议：相态即类型）。
-      世界只存 5 个连续数 —— 没有 kind、没有名字；3D 里那件东西就是它们：
-      晶 = 硬面八面体、浆 = 无面自发光、流 = 摊开的液滴（热 → 向上舔的火舌），按权重连续混合。<br>
-      <b>火焰例子</b>：墨迹点「焰」→ 基底选「余烬」→ 荷 0.6 → 以法阵施放 · 调质。
+      <b>v1.16：数值设在世界，法阵反映它</b> —— 世界持有 5 个数（热 / 键 / 晶 / 浆 / 流）；
+      法阵的相态读数 = 它所在世界的 5 数；<b>temper(v, 荷)</b> = 世界 5 数 × 荷（荷 = 耦合强度，荷 1 = 完整反映）。
+      3D 里那件东西就是这 5 个数：晶 = 硬面八面体、浆 = 无面自发光、流 = 摊开的液滴（热 → 向上舔的火舌），按权重连续混合。<br>
+      <b>火焰例子</b>：墨迹点「焰」→ 世界 5 数调成 热 0.86 / 键 0.17 / 晶 0.02 / 浆 0.24 / 流 0.74（或 ?state=0.86,0.17,0.02,0.24,0.74）→ 荷 1 → 以法阵施放 · 调质。
     </div>
     <div class="row" style="margin-top:8px">
       <label>地块基底</label>
@@ -419,8 +419,19 @@
         <option value="ember">余烬</option>
       </select>
     </div>
+    <div class="hintline" id="wsHint">世界 5 数（直接设，0..1）：<span id="wsVal"></span></div>
+    <div class="row"><label>热</label><span class="val" id="wsHeatVal">0.25</span>
+      <input id="wsHeat" type="range" min="0" max="1" step="0.05" value="0.25"></div>
+    <div class="row"><label>键</label><span class="val" id="wsBondVal">0.65</span>
+      <input id="wsBond" type="range" min="0" max="1" step="0.05" value="0.65"></div>
+    <div class="row"><label>晶</label><span class="val" id="wsCrystalVal">0.70</span>
+      <input id="wsCrystal" type="range" min="0" max="1" step="0.05" value="0.70"></div>
+    <div class="row"><label>浆</label><span class="val" id="wsPlasmaVal">0.10</span>
+      <input id="wsPlasma" type="range" min="0" max="1" step="0.05" value="0.10"></div>
+    <div class="row"><label>流</label><span class="val" id="wsFluidVal">0.20</span>
+      <input id="wsFluid" type="range" min="0" max="1" step="0.05" value="0.20"></div>
     <div class="row">
-      <label>荷</label><span class="val" id="elemPayVal">0.60</span>
+      <label>荷（耦合强度）</label><span class="val" id="elemPayVal">0.60</span>
       <input id="elemPay" type="range" min="0.1" max="1" step="0.05" value="0.6">
     </div>
     <div class="rowbtns" style="grid-template-columns:1fr">
@@ -3779,57 +3790,11 @@ function measureInk(strokes) {
   for (let m = 1; m <= 16; m++) if (SA[m] > peakA) { peakA = SA[m]; peakM = m; }
   const specPeak = peakA / GAIN;         // 回到和 A_m 同量纲
   const hasStruct = specPeak >= 0.18;    // 与原来 hasLobes 同一阈值
-  // ---- 反应剧烈程度 → Heat ----
-  // Heat 原来是预设里手写的材质值（环 0.55 / 盘 0.95 / 法阵 0.12…）。
-  // 那六个数字是六次艺术判断，不是六个测量结果。这里把它换成四个可测量的合成：
-  //   stress —— 单位弧长的转向率：笔在"拧"介质，拧得越急应力越大
-  //   struct —— 瓣幅：能量有没有结构。均匀涂抹（无瓣）不算"反应"，只是铺开
-  //   charge —— 填充度：实心 = 大量反应物堆在一起（只认 fill>0.45，薄薄一层不算）
-  //   loop   —— 闭合：回路能自持；开放轨迹把能量漏出去
-  //   dilute —— 笔数摊薄：一笔画成是一记爆发，一笔一笔描出来的是仪式
-  const stress = clamp(curv / 2.6, 0, 1);
-  const struct = hasStruct ? clamp(specPeak / 0.40, 0, 1) : 0;
-  const charge = clamp((fillCov - 0.45) * 2, 0, 1);
-  // 浓度项的上限（0.68）比应力项（0.62）高一点：满浓度就是满反应，
-  // 而应力再大也只是"在拧"，拧不出反应物来。
-  const burst  = 0.62 * stress * (0.35 + 0.65 * struct) + 0.68 * charge;
-  const loop   = closed ? 0.28 : 0;
-  const dilute = 1 + 0.22 * (strokeCount - 1);
-
-  /* ---- 相态（P16）：三个互不共用的墨迹不变量 —— 回路 / 连续 / 覆盖 ----
-     P11.2 的三条判据有共线性（实测：盘 = 涡 = 焰 相态向量逐项相同）：
-       填满中心必须绕圈 ⇒ curv↑ ⇒ stress 封顶 ⇒ wFlu 的第二因子恒为 0
-       （九个预设只有一个漏出 0.27）；而 curv ≥ 2.6 的五个预设 stress 全为 1
-       ⇒ 晶/浆 退化成只分辨「闭不闭合」。
-     现在判据换成三个**不共用同一个读数**的量，并且归一化到 Σ = 1：
-       回路 loop —— 首尾相接、笔没有偏出去（gap / aim）
-       连续 cont —— 谱有多宽（不是单个 m）
-       覆盖 fill —— 墨迹把内部铺满了多少
-     三者互不包含：闭合的圆 loop=1 而 cont=0、fill=0；连续谱的螺旋 loop=0、cont 高；
-     实心盘 loop=0、fill=1。Σ=1 之后「中性气体」这个默认份额就消失了 ——
-     每一笔墨迹都落在某一种（或两种的混合）物质上。 */
-  const loopI = sm01((0.30 - gapMin) / 0.16) * sm01((0.42 - aim) / 0.20);
-  const openI = 1 - loopI;
-  const wCry = loopI * (0.55 + 0.45 * struct);          // 闭合 + 有结构 → 晶
-  const wPla = openI * sm01((cont - 0.15) / 0.30);      // 开放 + 连续谱 → 浆
-  const wFlu = openI * sm01((fillCov - 0.20) / 0.40);   // 开放 + 铺满   → 流
-  // 退化墨迹（开放、无谱、又不铺满，如一条直线）：三个判据都为 0 ⇒ phase=[0,0,0]，
-  // 渲染侧按「中性气体」兜底（P17 的 wn）。这不是给中性气体留份额，是零除保护。
-  const phSum = wCry + wPla + wFlu;
-  const phK = 1 / Math.max(1e-6, phSum);
-  const phase = [wCry * phK, wPla * phK, wFlu * phK];   // Σ = 1
-
-  // ---- Bond：决定时间轴的形状（v8.4）----
-  // 有键就憋住（长得慢、活得久），无键就炸开（瞬间长满、很快散）。
-  // 三个可测来源，都是"能量停下来"的地方：
-  //   闭合 —— 首尾相接，一根连续的键
-  //   瓣   —— 每个尖角是一个节点
-  //   多笔 —— 笔画交叉处是键
-  const bond = clamp(
-    0.15
-    + 0.40 * (closed ? 1 : 0)
-    + 0.25 * (hasStruct ? clamp(peakM / 4, 0, 1) : 0)
-    + 0.12 * clamp((strokeCount - 1) / 2, 0, 1), 0, 1);
+  /* v1.16（逻辑翻正）：相态 5 数（热 / 键 / 晶 / 浆 / 流）不再从墨迹算 ——
+     它们属于世界（`plot.base`：地形给基底，也可直接设）；法阵的相态读数 = 它所在世界的 5 数（反映）。
+     墨迹只给拓扑 5（能力）+ 形态 16（场）。原来这里的三组推导整段删除：
+       stress/struct/charge/burst/loop/dilute → heat；loopI/cont/fill → phase（晶/浆/流）；
+       closed/struct/strokes → bond（时间轴与花谱的键）。旧夹具的相态读数随之删了。 */
 
   const M = {
     // 读数
@@ -3838,11 +3803,8 @@ function measureInk(strokes) {
     // v1.6 逻辑拓扑（划 / 交 / 触）的个数：能力之外的第三类读数（只读结构，不碰相态与形态）
     logic: { not: LG.not, and: LG.and, or: LG.or },
     AH, PH, bestM, bestA, specPeak, peakM, hasStruct,
-    stress, struct, charge, burst, loop, dilute, bond,
     seed,
     multi, c2x, c2y, s2, sep,
-    // 相态权重（晶/等离/流），P16 起 Σ = 1
-    phase,
 
     // → 参数
     shells: clamp(strokeCount, 1, 3),
@@ -3919,16 +3881,12 @@ function measureInk(strokes) {
     // 瓣被噪声吃掉一半，细节反而更看不见。
     grain:   clamp(0.15 + rStd * 1.70 + 0.55 * cont + 0.30 * detail, 0.15, 0.90),
     core:   closed ? 0.05 : clamp(0.10 + 0.30 * (1 - fillCov), 0, 0.42),
-    // 热不是材质参数，是反应的读数（见上面 stress/struct/charge 的推导）
-    heat:   clamp((burst + loop) / dilute, 0, 1),
-    // 时间轴的两个量也只从 Bond 来。写在这里而不是 ignite 里，
-    // 是为了让"读数面板显示的"和"场上跑的"永远同源。
-    sigma:  1.2 + 4.0 * (1 - bond),
-    life:   1.2 + 2.4 * bond
+    // v1.16：热 / 键 / 相态 / σ / 寿命都不再从墨迹来 —— 它们是世界的 5 数（plot.base）的函数，
+    // 由 applyWorldToField() 写进 P.heat / P.phase / spell.bond / spell.sigma / spell.life。
   };
   /* v1.6：图式项（pretty）—— 与 tools/sigil_parse.js 的 tree 逐字相同（29/29 互逆）：
      划 / 交 / 触 在墨迹上读成 Not / And / Or；它同时是 lowerSigil 带出的事件字段。 */
-  M.term = inkTerm(LG, flowerTraits(M).petals);
+  M.term = inkTerm(LG, flowerTraits(M, null).petals);
   return M;
 }
 
@@ -3994,21 +3952,8 @@ function renderInkRead(M) {
     '剖面 <b>' + M.sh.samp.map(v => v.toFixed(2)).join('/') + '</b>' +
     (M.sh.rdOn ? ' <span class="hit">f(u) 已测</span>' : '') + '<br>' +
     '<hr>' +
-    '热 <b>' + M.heat.toFixed(2) + '</b> &nbsp;' +
-    '<span class="miss">应力 ' + M.stress.toFixed(2) +
-    ' · 结构 ' + M.struct.toFixed(2) +
-    ' · 浓度 ' + M.charge.toFixed(2) + '</span><br>' +
-    '<span class="miss">+ 回路 ' + M.loop.toFixed(2) +
-    ' ÷ 笔数 ' + M.dilute.toFixed(2) + '</span><br>' +
-    '键 <b>' + M.bond.toFixed(2) + '</b> &nbsp;' +
-    '<span class="miss">生长 ' + M.sigma.toFixed(1) +
-    '/s · 寿命 ' + M.life.toFixed(1) + 's</span><br>' +
-    // 相态：三个权重（Σ≤0.85，余下是中性热气体）。它是**着色**的读数，
-    // 不是形态 —— 所以和"热/键"排在一起，而不是和"壳/剖面"一起。
-    '相 <b>' + M.phase[0].toFixed(2) + '</b>/' +
-    M.phase[1].toFixed(2) + '/' + M.phase[2].toFixed(2) +
-    ' &nbsp;<span class="miss">晶/浆/流</span><br>' +
-    '<span class="miss">未测：极向带宽 · 壳厚（裁决过：墨迹只给位置不给粗细，Abel 峰宽读的是 PSF 不是笔宽）· ' +
+    '<span class="miss">相态（热 / 键 / 晶 / 浆 / 流）属于世界，不在墨迹读数里（v1.16）；' +
+    '未测：极向带宽 · 壳厚（裁决过：墨迹只给位置不给粗细，Abel 峰宽读的是 PSF 不是笔宽）· ' +
     '色散强度（三种相态给的，但那个比例是手写的）· 曝光 / 辉光（镜头）· ' +
     '世界层亮度（地面/尘埃的系数是手定的 —— 它不在墨迹里，属于"世界有多亮"）</span>';
 }
@@ -4110,12 +4055,8 @@ function ignite() {
   } else {
     P.c2[0] = 0; P.c2[1] = 0; P.c2[2] = 0; P.s2 = 1.0;
   }
-  P.heat    = M.heat;
-  // 相态：整条权重一起过边界（§7.5）。它是**测量**，不是设定 ——
-  // 所以 ignite 之后面板上没有对应的滑杆，只有读数。
-  P.phase[0] = M.phase[0];
-  P.phase[1] = M.phase[1];
-  P.phase[2] = M.phase[2];
+  // v1.16：热 / 相态 / 键 / σ / 寿命 = 世界的 5 数（plot.base）—— 法阵反映它们，不是墨迹测的
+  applyWorldToField();
   // P20：这一笔的 hash 种子（噪声相位）。?sd= 只给诊断强制一个值。
   P.seed = (seedOverride !== null) ? seedOverride : M.seed;
   // 墨迹换了 ⇒ 通量变了 ⇒ 重算曝光
@@ -4125,14 +4066,8 @@ function ignite() {
      由 castGenerate() 以完整法阵单独请求（WORLD.md §4.3）。所以默认没有任何花：
      花只出现在「完整法阵 + 显式生成请求」之后，且之后由世界的钟自己走。 */
 
-  // 时间轴也从这一笔墨迹长出来。σ 与 Life 都只依赖 Bond，
-  // 所以"同一笔墨迹只能有一种节奏"，和"只能有一种温度"是同一条纪律。
-  spell.bond  = M.bond;
-  spell.sigma = M.sigma;
-  spell.life  = M.life;
-  // 闭合且高 Bond 的装置稳，开放连续谱的轨迹更会呼吸；相位只取手性，
-  // 不取随机数，保证同一墨迹每次点火逐位一致。
-  spell.pulseAmp = 0.025 + 0.085 * (1 - M.bond) * (0.35 + 0.65 * M.cont);
+  // 时间轴（Bond / σ / Life / pulseAmp）也读世界的 5 数（applyWorldToField 写）；
+  // 相位只取手性，不取随机数，保证同一墨迹每次点火逐位一致。
   spell.pulseRate = 0.55 + 0.55 * M.cont + 0.18 * clamp(M.curv, 0, 3);
   spell.pulsePhase = 0.7 * M.chir;
   spell.t0    = t;
@@ -4246,13 +4181,37 @@ function castSeal(kind, opts) {
   return ok;
 }
 
-/* P22：地块基底（世界数据，不是施法参数）：土 / 水 / 余烬 → plot.base = TERRAINS[t]。
-   temper 的 state = base + 荷·(phase − base)：基底只影响荷 < 1 的部分（荷 1 = 完全拉成法阵的相态）。 */
+/* P22 / v1.16：世界的 5 数（plot.base）—— 地形给基底（土 / 水 / 余烬），也可直接设（setPlotState）。
+   法阵的相态读数 = 这 5 个数（反映）；场的热 / 相态 / 键与调质物都从它来（荷 = 耦合强度）。 */
 function setPlotTerrain(t) {
   if (!TERRAINS[t]) return false;
   world.plot.terrain = t;
   world.plot.base = Object.assign({}, TERRAINS[t]);
+  applyWorldToField();
   return true;
+}
+function setPlotState(st) {
+  if (!st) return false;
+  const b = {};
+  for (const k of PHASE_KEYS) {
+    const v = Number(st[k]);
+    if (!isFinite(v)) return false;
+    b[k] = clamp(v, 0, 1);
+  }
+  world.plot.base = b;
+  applyWorldToField();
+  return true;
+}
+/* 世界的 5 数 → 场（法阵反映世界）：uHeat = 世界 heat、uPhase = 世界（晶/浆/流）、时间轴 = 世界 bond。 */
+function applyWorldToField() {
+  const wb = world.plot.base;
+  P.heat = wb.heat;
+  P.phase[0] = wb.crystal; P.phase[1] = wb.plasma; P.phase[2] = wb.fluid;
+  spell.bond = wb.bond;
+  spell.sigma = 1.2 + 4.0 * (1 - wb.bond);
+  spell.life = 1.2 + 2.4 * wb.bond;
+  const M = ink.lastMeasure;
+  if (M) spell.pulseAmp = 0.025 + 0.085 * (1 - wb.bond) * (0.35 + 0.65 * M.cont);
 }
 
 /* P22：调质（temper）—— 无协议（相态即类型），要墨迹测量；荷默认 0.6（UI 滑杆同默认）。
@@ -4271,6 +4230,24 @@ function castTemper(pay) {
   return ok;
 }
 
+function syncWorldUI() {
+  const b = world.plot.base;
+  const map = { wsHeat: 'heat', wsBond: 'bond', wsCrystal: 'crystal', wsPlasma: 'plasma', wsFluid: 'fluid' };
+  for (const id of Object.keys(map)) {
+    const el = document.getElementById(id);
+    const lab = document.getElementById(id + 'Val');
+    if (el) el.value = b[map[id]];
+    if (lab) lab.textContent = Number(b[map[id]]).toFixed(2);
+  }
+  const wv = document.getElementById('wsVal');
+  if (wv) wv.textContent = '热 ' + b.heat.toFixed(2) + ' · 键 ' + b.bond.toFixed(2) + ' · 晶 ' + b.crystal.toFixed(2) +
+    ' · 浆 ' + b.plasma.toFixed(2) + ' · 流 ' + b.fluid.toFixed(2);
+}
+function worldSlidersState() {
+  const g = id => { const el = document.getElementById(id); const v = el ? parseFloat(el.value) : 0; return isNaN(v) ? 0 : v; };
+  return { heat: g('wsHeat'), bond: g('wsBond'), crystal: g('wsCrystal'), plasma: g('wsPlasma'), fluid: g('wsFluid') };
+}
+
 function elemPay() {
   const inp = document.getElementById('elemPay');
   const v = inp ? parseFloat(inp.value) : 0.6;
@@ -4285,7 +4262,7 @@ function updateElemUI() {
   const e = world.element;
   if (e) {
     // 名字只展示（§14 命名层：nameOf 是 argmax，nameWeights 才是分布）—— 世界与几何都不读它
-    st.textContent = '已调质 · 展示名 ' + nameOf(e, terrainEps(world.plot.terrain));
+    st.textContent = '已调质 · 展示名 ' + nameOf(e, terrainEps(world.plot.base));
     btn.disabled = true;
     return;
   }
@@ -4333,7 +4310,7 @@ function updateGenUI() {
   }
   const M = ink.lastMeasure;
   if (!M) { st.textContent = '未点火'; btn.disabled = true; return; }
-  const ch = generateCharter(M);
+  const ch = generateCharter(M, world.plot.base);
   btn.disabled = !ch.ok;
   if (!ch.ok) {
     st.textContent = '世界拒收：缺 ' + ch.missing.join(' · ');
@@ -4562,8 +4539,13 @@ document.getElementById('elemPay').addEventListener('input', () => {
 });
 document.getElementById('elemTerrain').addEventListener('change', e => {
   setPlotTerrain(e.target.value);
+  syncWorldUI();
   updateElemUI();
 });
+for (const id of ['wsHeat', 'wsBond', 'wsCrystal', 'wsPlasma', 'wsFluid']) {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('input', () => { setPlotState(worldSlidersState()); syncWorldUI(); updateElemUI(); });
+}
 document.getElementById('inkUndo').addEventListener('click', () => {
   ink.strokes.pop();
   ink.fired = false;
@@ -4703,7 +4685,7 @@ function wGrowth(t, sigma, cap) {
    （同 measureInk 的 floorA），阈值是 WRULES.PetalFloor。没有折（低于阈值）
    就 Petals=0 —— 只长草不开花（环、盘、焰、涡、双子都是这样）。
    还有：Cap = 1+3·Bond、Size = 0.30..0.50（Bond 线性）、色相 = P18 的相态锚。 */
-function flowerTraits(M) {
+function flowerTraits(M, st) {
   const AH = M.AH;
   const arr = [];
   for (let m = 1; m <= 8; m++) arr.push(AH[m]);
@@ -4714,13 +4696,16 @@ function flowerTraits(M) {
     const a = Math.max(0, AH[m] - floor);
     if (a > bestA) { bestA = a; bestM = m; }
   }
-  const bond = clamp(M.bond, 0, 1);
+  /* v1.16：花谱的材质（键 / 热 / 色系 / σ）读世界的 5 数（`plot.base`；缺省 = 默认世界土）；
+     形态（瓣数 / seed）仍从墨迹来。 */
+  const s = st || TERRAINS.earth;
+  const bond = clamp(s.bond, 0, 1);
   const petals = bestA >= WRULES.PetalFloor ? bestM : 0;
   const aC = [0.42, 0.86, 1.30], aP = [1.10, 0.36, 1.25], aF = [1.30, 0.74, 0.36];
   const col = [0, 0, 0];
   if (P.texW > 0.5) {
     for (let i = 0; i < 3; i++) {
-      col[i] = aC[i] * M.phase[0] + aP[i] * M.phase[1] + aF[i] * M.phase[2];
+      col[i] = aC[i] * s.crystal + aP[i] * s.plasma + aF[i] * s.fluid;
     }
   } else {
     col[0] = 0.85; col[1] = 0.90; col[2] = 1.00;
@@ -4729,9 +4714,9 @@ function flowerTraits(M) {
   const k = lum > 1e-3 ? 0.85 / lum : 1.0;    // 亮度归一到 0.85：色相锚比亮度
   for (let i = 0; i < 3; i++) col[i] *= k;
   return {
-    petals, bestA, cap: 1.0 + 3.0 * bond, sigma: M.sigma, bond,
+    petals, bestA, cap: 1.0 + 3.0 * bond, sigma: 1.2 + 4.0 * (1 - bond), bond,
     size: WRULES.SizeMin + (WRULES.SizeMax - WRULES.SizeMin) * bond,
-    heat: M.heat, seed: M.seed, col
+    heat: clamp(s.heat, 0, 1), seed: M.seed, col
   };
 }
 
@@ -4752,8 +4737,8 @@ const GENERATE_MIN = { loops: 2, open: 2, nest: 2, petals: 3, seal: 1 };   // WO
 /* SIGIL_LANG §3：能力集合的计数 —— C = 容器（Loop）、P = 端口（Port）、N = 嵌套（Nest）、
    A = 折（Rep）、S = 封（Seal：围住锚点的闭合笔）。
    ok = 生成资格（C/P/N/A）；seal = 封（S ≥ 1）⇒ Alter / Move / Destroy。 */
-function sigilCaps(M) {
-  const tr = M ? flowerTraits(M) : null;
+function sigilCaps(M, st) {
+  const tr = M ? flowerTraits(M, st) : null;
   const C = M ? M.loops : 0;
   const P = M ? Math.max(0, M.strokeCount - M.loops) : 0;
   const N = M && M.nestDepth ? M.nestDepth : 0;
@@ -4771,17 +4756,16 @@ function sigilCaps(M) {
   };
 }
 
-/* v1.4：从测量读参数 —— 参数不是"数笔画"，是墨迹测出来的读数。
-   四个带（26 维）：
-     拓扑（5，单位 = 法阵 = 1）：rings / flow / depth / fold / seal
+/* v1.4 / v1.16：从测量读参数 —— 参数不是"数笔画"，是墨迹测出来的读数。
+   墨迹只给 21 维（v1.16 起相态 5 数从墨迹移出，归世界 `plot.base`）：
+     拓扑（5，单位 = 法阵 = 1）：rings / flow / depth / fold / seal        → 能力
      几何（6，[0,1]；spin 带符号）：fill / bend / spin / stretch / spread / drift
-     谱（9）：h1..h8 = 角向谱 AH[1..8]；cont = 谱的连续性
-     物质与材质（6）：crystal / plasma / fluid（相态权重，Σ=1）；heat / bond / seed
+     谱（9）：cont + h1..h8 = 角向谱 AH[1..8]；seed = 墨迹 hash（噪声相位）
    全是 M 的纯函数：没有名字、不读光、不读源；同一张法阵永远是同一组数。
    没有 M（只有图式项）时只有拓扑五维 —— 几何与谱必须从墨迹测量来。 */
 function readParams(M) {
   if (!M) return null;
-  const tr = flowerTraits(M);
+  const tr = flowerTraits(M, null);
   const C = M.loops, P = Math.max(0, M.strokeCount - M.loops);
   const bend = clamp(M.curv / 4, 0, 1);
   const d = {
@@ -4794,15 +4778,14 @@ function readParams(M) {
     spread: clamp(M.rStd / Math.max(1e-6, M.rMean), 0, 1),
     drift: clamp(M.aim, 0, 1),
     cont: M.cont,
-    crystal: M.phase[0], plasma: M.phase[1], fluid: M.phase[2],
-    heat: M.heat, bond: M.bond, seed: M.seed,
+    seed: M.seed,
   };
   for (let m = 1; m <= 8; m++) d['h' + m] = M.AH[m];
   return d;
 }
 
-function generateCharter(M) {
-  const caps = sigilCaps(M);
+function generateCharter(M, st) {
+  const caps = sigilCaps(M, st);
   const missing = [];
   if (!(M && M.closed && caps.C >= GENERATE_MIN.loops))
     missing.push('回路 ' + caps.C + '/' + GENERATE_MIN.loops + ' 圈');
@@ -4817,24 +4800,25 @@ function generateCharter(M) {
   return { ok: missing.length === 0, missing, traits: caps.traits, caps };
 }
 
-/* v1.10 相态与调质（与 tools/sigil_core.js 同一套数据 / 公式）：
+/* v1.10 / v1.16 相态与调质（与 tools/sigil_core.js 同一套数据 / 公式）：
+   世界持有 5 个数（`plot.base`：地形给基底，也可直接设）；法阵的相态读数 = 它所在世界的 5 数（反映）。
    元素 = 5 个连续数（heat / bond / crystal / plasma / fluid），没有 kind；名字属命名层（§14），核心不产名字。
-   temper(v, pay)：state = base + clamp(pay)·(phase − base) —— 把地块的基底相态拉向法阵的相态设定。 */
+   temper(v, pay)：state = 世界 5 数 × clamp(pay) —— 荷 = 耦合强度（荷 1 = 完整反映，荷 0 = 无）。 */
 const PHASE_KEYS = ['heat', 'bond', 'crystal', 'plasma', 'fluid'];
 const TERRAINS = {
   earth: { heat: 0.25, bond: 0.65, crystal: 0.70, plasma: 0.10, fluid: 0.20 },
   water: { heat: 0.35, bond: 0.25, crystal: 0.10, plasma: 0.05, fluid: 0.85 },
   ember: { heat: 0.80, bond: 0.20, crystal: 0.05, plasma: 0.60, fluid: 0.35 },
 };
-function phaseOf(d) {
+function phaseOf(st) {
   const o = {};
-  for (const k of PHASE_KEYS) o[k] = d[k];
+  for (const k of PHASE_KEYS) o[k] = st[k];
   return o;
 }
-function temperState(base, phase, pay) {
+function temperState(base, pay) {
   const k = Math.max(0, Math.min(1, Number(pay) || 0));
   const o = {};
-  for (const q of PHASE_KEYS) o[q] = base[q] + k * (phase[q] - base[q]);
+  for (const q of PHASE_KEYS) o[q] = base[q] * k;
   return o;
 }
 
@@ -4873,7 +4857,7 @@ function nameOf(st, eps) {
   return best;
 }
 function terrainEps(t) {
-  const b = TERRAINS[t] || TERRAINS.earth;
+  const b = (t && typeof t === 'object') ? t : (TERRAINS[t] || TERRAINS.earth);
   return b.heat - 0.5;
 }
 
@@ -4914,7 +4898,7 @@ function lowerSigil(M, kind, opts) {
   if (!M) return { ok: false, why: kind === 'Temper' ? 'no measure' : 'no spectrum' };
   const logic = M.logic || { not: 0, and: 0, or: 0 };
   if (kind === 'Ward') {
-    const caps = sigilCaps(M);
+    const caps = sigilCaps(M, world.plot.base);
     if (!caps.seal) return { ok: false, why: 'kind Ward' };   // Sealable：封是地址
     return {
       ok: true, caps,
@@ -4923,7 +4907,7 @@ function lowerSigil(M, kind, opts) {
     };
   }
   if (kind === 'Temper') {
-    // 协议 = 无（相态即类型）；相态必须从墨迹测量来 —— 荷原样带出（省略 → 接收方 no payload）
+    // 协议 = 无（相态即类型）；相态 = 世界的 5 数（法阵反映它，不再从墨迹测）—— 荷原样带出（省略 → 接收方 no payload）
     return {
       ok: true,
       ev: { kind: 'Temper', spectrum: M, params: readParams(M), seed: M.seed, payload: opts.payload, x, z,
@@ -4931,7 +4915,7 @@ function lowerSigil(M, kind, opts) {
     };
   }
   if (kind === 'Generate') {
-    const ch = generateCharter(M);
+    const ch = generateCharter(M, world.plot.base);
     if (!ch.ok) return { ok: false, why: ch.missing.join('，') };
     return {
       ok: true, caps: ch.caps, traits: ch.traits,
@@ -4940,7 +4924,7 @@ function lowerSigil(M, kind, opts) {
     };
   }
   if (kind === 'Alter' || kind === 'Move' || kind === 'Destroy') {
-    const caps = sigilCaps(M);
+    const caps = sigilCaps(M, world.plot.base);
     if (!caps.seal) return { ok: false, why: 'kind ' + kind };   // 类型错误：没有 Seal
     return {
       ok: true, caps,
@@ -4958,7 +4942,7 @@ function lowerSigil(M, kind, opts) {
 function worldReceiveEvent(ev) {
   const M = ev.spectrum;
   if (ev.kind === 'Generate') {
-    const ch = generateCharter(M);
+    const ch = generateCharter(M, world.plot.base);
     if (!ch.ok) { world.last = { ok: false, why: ch.missing.join('，') }; return false; }
     if (world.plot.burned) { world.last = { ok: false, why: 'burned' }; return false; }
     if (world.plant) { world.last = { ok: false, why: '地块已被占用' }; return false; }
@@ -4982,7 +4966,7 @@ function worldReceiveEvent(ev) {
   }
   // v1.10：Ward / Temper（与参考核心的 CATALOG 同语义：世界只认事件 + 账本）
   if (ev.kind === 'Ward') {
-    if (!M || !sigilCaps(M).seal) { world.last = { ok: false, why: 'kind Ward' }; return false; }
+    if (!M || !sigilCaps(M, world.plot.base).seal) { world.last = { ok: false, why: 'kind Ward' }; return false; }
     if (world.plot.burned) { world.last = { ok: false, why: 'burned' }; return false; }
     world.plot.warded = true;
     world.last = { ok: true, why: '', result: 'warded' };
@@ -4994,7 +4978,8 @@ function worldReceiveEvent(ev) {
     if (!M) { world.last = { ok: false, why: 'no measure' }; return false; }
     if (!(ev.payload > 0)) { world.last = { ok: false, why: 'no payload' }; return false; }
     if (world.element) { world.last = { ok: false, why: 'occupied' }; return false; }
-    const st = temperState(pl.base, phaseOf(readParams(M)), ev.payload);
+    // v1.16：元素 5 数 = 世界 5 数 × 荷（荷 = 耦合强度；不再把基底拉向法阵的相态）
+    const st = temperState(pl.base, ev.payload);
     world.element = { heat: st.heat, bond: st.bond, crystal: st.crystal, plasma: st.plasma, fluid: st.fluid,
                       fuel: ev.payload, age: 0, seed: M.seed };
     world.last = { ok: true, why: '', result: st };
@@ -5006,7 +4991,7 @@ function worldReceiveEvent(ev) {
     return true;
   }
   // Alter / Move / Destroy：类型规则在 lowering 里（lowerSigil），接收方再守一次门
-  if (!sigilCaps(M).seal) { world.last = { ok: false, why: 'kind ' + ev.kind }; return false; }
+  if (!sigilCaps(M, world.plot.base).seal) { world.last = { ok: false, why: 'kind ' + ev.kind }; return false; }
   if (!(ev.payload > 0.0)) { world.last = { ok: false, why: 'no payload' }; return false; }
   if (ev.kind === 'Alter') {
     const p = world.plant;
@@ -5057,7 +5042,7 @@ function worldReceive(M) {
        batch（事件批，按序交世界）| closure | 数。
      · call 接运行时已有的动词：manifest / generate / alter / move / destroy / ward / temper
        （→ lowerManifest / lowerSigil；v1.10 补齐 Ward / Temper，与参考核心同语义：Ward = Sealable → plot.warded；
-        Temper = 无协议、要墨迹测量 → temperState(plot.base, phaseOf(readParams(M)), pay) → world.element 5 个相态数）。
+        Temper = 无协议、要墨迹测量 → temperState(plot.base, pay) = 世界 5 数 × 荷 → world.element 5 个相态数）。
      诚实边界：运行时世界（WORLD.md v0：一块地一株花）没有多地块 / 材料阈值；所有事件（含 ward）都要墨迹测量
        （`ward(项)` → no measure；核心的 ward 不读相态，所以核心允许无 M —— 运行时更严）；
        递归 / while / pair 仍不做（总函数；for 有界 64 步）。
@@ -5180,11 +5165,13 @@ function sgUnrealizable(t) {
     default: return 'not a sigil term: ' + t.op;
   }
 }
-// 调参：拓扑五维（prof）永远有；带测量 M 时并入 readParams(M) 的几何 / 谱 / 物质 / 材质（26 维）
+// 调参：拓扑五维（prof）永远有；带测量 M 时并入 readParams(M) 的形态 16 维（21 维）；
+// 相态 5 数（heat / bond / crystal / plasma / fluid）不是墨迹读数 —— 它是法阵所在世界的 5 数（反映，v1.16）。
 function sgDials(prof, M) {
   const d = {};
   for (const k of Object.keys(SG_FULL)) d[k] = prof[SG_DIAL[k]] / SG_FULL[k];
   if (M) Object.assign(d, readParams(M));
+  Object.assign(d, phaseOf(world.plot.base));
   return d;
 }
 // 逻辑语句（公式）：图式项本身也是公式（划 ¬ / 交 ∧ / 触 ∨）
@@ -5265,11 +5252,11 @@ function sgEvalTerm(t) {
   const p = sgProf(t);
   return { shape: 'sigil', M: null, prof: p, dials: sgDials(p, null), term: t };
 }
-// 带墨迹测量的图式值：prof = 能力计数（C/P/N/A/S），dials = readParams(M)（26 维）
+// 带墨迹测量的图式值：prof = 能力计数（C/P/N/A/S），dials = 拓扑 5 + 形态 16（readParams）+ 世界相态 5（反映）
 function sgSigil(M) {
-  const c = sigilCaps(M);
+  const c = sigilCaps(M, world.plot.base);
   const prof = { C: c.C, P: c.P, N: c.N, A: c.A, S: c.S };
-  return { shape: 'sigil', M, prof, dials: readParams(M), term: M ? M.term : null };
+  return { shape: 'sigil', M, prof, dials: sgDials(prof, M), term: M ? M.term : null };
 }
 // v1.11：库命名空间（与 tools/sigil_core.js 同一套）：'generate' | 'plant.generate' | 'lib.plant.generate'
 //   field: manifest · plant: generate/alter/move/destroy · ward: ward · element: temper
@@ -5906,7 +5893,7 @@ function frame(now) {
             ' · 谱 <b>' + topSpec(P.specA) + '</b>'
           : '<span style="opacity:.62">单指旋转 · 双指缩放 · 双击复位</span>');
       if (world.element && P.elemOn > 0.5 && P.world > 0.5) {
-        hud.innerHTML += '<br>调质 <b>' + nameOf(world.element, terrainEps(world.plot.terrain)) + '</b>' +
+        hud.innerHTML += '<br>调质 <b>' + nameOf(world.element, terrainEps(world.plot.base)) + '</b>' +
           ' · 晶 ' + world.element.crystal.toFixed(2) + ' 浆 ' + world.element.plasma.toFixed(2) +
           ' 流 ' + world.element.fluid.toFixed(2) + ' · 年龄 ' + world.element.age.toFixed(1) + 's';
       }
@@ -5950,7 +5937,7 @@ function frame(now) {
         /* P22：调质物那一行 —— 5 个相态数 + 展示名（命名层只展示，§14）。
            ?elem=0 / ?world=0 时整行不输出 ⇒ HUD 与 P21 逐字同（金标连文字一起比）。 */
         (world.element && P.elemOn > 0.5 && P.world > 0.5
-          ? '调质 <b>' + nameOf(world.element, terrainEps(world.plot.terrain)) + '</b>' +
+          ? '调质 <b>' + nameOf(world.element, terrainEps(world.plot.base)) + '</b>' +
             '（展示名） · 晶 <b>' + world.element.crystal.toFixed(2) + '</b>' +
             ' 浆 <b>' + world.element.plasma.toFixed(2) + '</b>' +
             ' 流 <b>' + world.element.fluid.toFixed(2) + '</b>' +
@@ -6176,6 +6163,13 @@ if (QS.get('terrain') !== null && setPlotTerrain(QS.get('terrain'))) {
   const selT = document.getElementById('elemTerrain');
   if (selT) selT.value = QS.get('terrain');
 }
+// ?state=热,键,晶,浆,流 —— v1.16：直接设世界的 5 个数（0..1；覆盖地形基底）。
+if (QS.get('state') !== null) {
+  const vs = QS.get('state').split(',').map(parseFloat);
+  if (vs.length === 5 && vs.every(v => !isNaN(v))) {
+    setPlotState({ heat: vs[0], bond: vs[1], crystal: vs[2], plasma: vs[3], fluid: vs[4] });
+  }
+}
 // ?pay= —— 荷（调质 / 封共用）：同步到面板滑杆的显示（UI 默认 0.6）。
 if (QS.get('pay') !== null && !isNaN(parseFloat(QS.get('pay')))) {
   const pv = clamp(parseFloat(QS.get('pay')), 0.1, 1);
@@ -6289,6 +6283,8 @@ if (QS.get('pb') !== null) {
 if (QS.get('pbw') !== null && !isNaN(parseFloat(QS.get('pbw')))) {
   P.pbW = Math.max(0, Math.min(1, parseFloat(QS.get('pbw'))));
 }
+applyWorldToField();
+syncWorldUI();
 syncUI();
 
 // 单帧模式固定时间，画面可复现
